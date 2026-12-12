@@ -6,14 +6,14 @@ S = 512
 img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
 d = ImageDraw.Draw(img)
 
-# Sfondo arrotondato verde petrolio
-d.rounded_rectangle([8, 8, S - 8, S - 8], radius=96, fill=(15, 118, 110, 255))
+# Sfondo arrotondato grigio scuro (interfaccia in scala di grigi)
+d.rounded_rectangle([8, 8, S - 8, S - 8], radius=96, fill=(45, 45, 45, 255))
 # Foto bianca interna
 d.rounded_rectangle([56, 56, S - 56, S - 56], radius=40, fill=(255, 255, 255, 255))
 # Sole
-d.ellipse([300, 96, 380, 176], fill=(245, 158, 11, 255))
+d.ellipse([300, 96, 380, 176], fill=(185, 185, 185, 255))
 # Montagne
-d.polygon([(56, 400), (190, 220), (290, 330), (350, 260), (456, 400)], fill=(15, 118, 110, 255))
+d.polygon([(56, 400), (190, 220), (290, 330), (350, 260), (456, 400)], fill=(45, 45, 45, 255))
 # Neve sulle cime
 d.polygon([(190, 220), (215, 255), (165, 255)], fill=(255, 255, 255, 255))
 d.polygon([(350, 260), (372, 286), (328, 286)], fill=(255, 255, 255, 255))

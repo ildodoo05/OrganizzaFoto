@@ -335,7 +335,7 @@ function renderPreview() {
   });
 
   $('btnConfirm').disabled = totalCopy === 0;
-  $('btnConfirm').textContent = totalCopy ? `Conferma: copia ${totalCopy} foto` : 'Conferma: copia le foto';
+  $('btnConfirm').textContent = totalCopy ? `Copia · ${totalCopy}` : 'Copia';
 }
 
 $('btnBackPreview').addEventListener('click', () => {
@@ -406,7 +406,7 @@ $('btnConfirm').addEventListener('click', async () => {
     row.className = 'row';
     const openBtn = document.createElement('button');
     openBtn.className = 'btn btn-secondary';
-    openBtn.textContent = 'Apri la cartella di destinazione';
+    openBtn.textContent = 'Apri cartella';
     openBtn.addEventListener('click', () => window.api.openInExplorer(destRoot));
     const newBtn = document.createElement('button');
     newBtn.className = 'btn';
@@ -464,7 +464,7 @@ function renderGalleryMap() {
   for (const it of galleryFiltered) {
     if (it.mapLat == null || it.mapLon == null) continue;
     const m = L.circleMarker([it.mapLat, it.mapLon], {
-      radius: 7, color: '#0f766e', weight: 2, fillColor: '#14b8a6', fillOpacity: 0.75
+      radius: 7, color: '#2b2b2b', weight: 2, fillColor: '#8a8a8a', fillOpacity: 0.8
     });
     m.bindPopup('<strong>' + escapeHtml(it.fileName) + '</strong><br>' +
       escapeHtml(it.day || '') + ' · ' + escapeHtml(it.place || '') +
@@ -482,7 +482,7 @@ $('btnGalleryMapToggle').addEventListener('click', () => {
   const wrap = $('galleryMapWrap');
   const show = wrap.classList.contains('hidden');
   wrap.classList.toggle('hidden', !show);
-  $('btnGalleryMapToggle').textContent = show ? 'Nascondi la mappa' : 'Mostra la mappa dei luoghi';
+  $('btnGalleryMapToggle').textContent = show ? 'Nascondi' : 'Mappa';
   if (show) renderGalleryMap();
 });
 
@@ -651,15 +651,13 @@ function renderOffsetProposals() {
       : same ? 'immagini molto simili' : 'immagini non molto simili fra loro';
     return `<li><strong>${escapeHtml(e.cameraFile)}</strong> (macchina, corretta) ↔ <strong>${escapeHtml(e.phoneFile)}</strong> (telefono, GPS ${escapeHtml(e.gpsLabel)}): ${vis}</li>`;
   }).join('');
-  box.innerHTML = `<h3>Confermi lo scarto dell'orologio?</h3>
-    <p>Forse l'orologio di <strong>${escapeHtml(first.deviceLabel)}</strong> è <strong>${ahead ? 'avanti' : 'indietro'} di ${howLong}</strong> rispetto al telefono.
-    Confrontando gli scatti dello stesso momento ho trovato ${first.matches} coincidenze${first.visualSimilar ? `, di cui ${first.visualSimilar} anche visivamente simili` : ''}.
-    La correzione varrebbe <strong>solo per l'ordinamento e le cartelle</strong>: i file copiati restano identici agli originali.</p>
+  box.innerHTML = `<h3>Orologio sbagliato?</h3>
+    <p><strong>${escapeHtml(first.deviceLabel)}</strong>: sembra <strong>${ahead ? 'avanti' : 'indietro'} di ${howLong}</strong> (${first.matches} scatti coincidenti).
+    Correggo solo l'ordine, i file restano identici.</p>
     ${examplesHtml ? `<ul>${examplesHtml}</ul>` : ''}
-    <p class="muted">Se non sei d'accordo, le foto di questa macchina resteranno con la loro data originale (e più foto finiranno in «Da controllare»).</p>
     <div class="row">
-      <button class="btn btn-primary" data-offset-accept="${escapeHtml(first.deviceKey)}" type="button">Sì, correggi solo l'ordinamento</button>
-      <button class="btn btn-secondary" data-offset-reject="${escapeHtml(first.deviceKey)}" type="button">No, lascia com'è</button>
+      <button class="btn btn-primary" data-offset-accept="${escapeHtml(first.deviceKey)}" type="button">Sì, correggi</button>
+      <button class="btn btn-secondary" data-offset-reject="${escapeHtml(first.deviceKey)}" type="button">No</button>
     </div>`;
   area.appendChild(box);
   area.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -709,8 +707,8 @@ async function refreshArchiveTree() {
   const hasPrev = archiveDestStatusCache && archiveDestStatusCache.exists && archiveDestStatusCache.done > 0;
   $('btnArchiveRestartCopy').classList.toggle('hidden', !hasPrev);
   $('btnArchiveCopy').textContent = hasPrev
-    ? 'Conferma: riprendi / completa la copia'
-    : 'Conferma: copia l\'archivio riorganizzato';
+    ? 'Riprendi copia'
+    : 'Copia';
 }
 
 function updateArchiveSpaceInfo() {
@@ -1056,7 +1054,7 @@ async function startArchiveCopy(restart) {
     row.className = 'row';
     const openBtn = document.createElement('button');
     openBtn.className = 'btn btn-secondary'; openBtn.type = 'button';
-    openBtn.textContent = 'Apri la cartella della copia riorganizzata';
+    openBtn.textContent = 'Apri cartella';
     openBtn.addEventListener('click', () => window.api.openInExplorer(archiveDestRoot));
     const galBtn = document.createElement('button');
     galBtn.className = 'btn'; galBtn.type = 'button';
@@ -1283,7 +1281,7 @@ function appendGalleryChunk() {
     const fixBtn = document.createElement('button');
     fixBtn.type = 'button';
     fixBtn.className = 'btn btn-ghost btn-small';
-    fixBtn.textContent = 'Correggi luogo / sposta';
+    fixBtn.textContent = 'Sposta';
     fixBtn.dataset.fixSrc = item.srcPath;
     acts.appendChild(fixBtn);
     card.appendChild(name); card.appendChild(sub); card.appendChild(acts);
@@ -1626,13 +1624,13 @@ function stopSlideshow() {
     slideshowTimer = null;
   }
   const btn = $('viewerPlay');
-  if (btn) btn.textContent = '▶ Presentazione automatica';
+  if (btn) btn.textContent = '▶ Presentazione';
 }
 $('viewerPlay').addEventListener('click', () => {
   if (slideshowTimer) { stopSlideshow(); return; }
   if ($('viewerOverlay').classList.contains('hidden')) return;
   slideshowTimer = setInterval(() => stepViewer(1), 3000);
-  $('viewerPlay').textContent = '⏸ Ferma la presentazione';
+  $('viewerPlay').textContent = '⏸ Pausa';
 });
 
 $('btnGalleryVerify').addEventListener('click', galleryVerifyCopies);
@@ -1654,5 +1652,5 @@ $('btnGalleryCancelAction').addEventListener('click', () => window.api.archiveCa
     if (savedGallery) $('galleryRootInput').value = savedGallery;
   } catch (_) { /* resta vuoto */ }
   renderPhotoList();
-  setStatus('Pronto. Trascina foto o cartelle qui sopra per iniziare.');
+  setStatus('Pronto.');
 })();

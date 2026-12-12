@@ -49,7 +49,7 @@ function createWindow() {
     minWidth: 920,
     minHeight: 620,
     title: 'OrganizzaFoto',
-    backgroundColor: '#e9f2f4',
+    backgroundColor: '#ececec',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
