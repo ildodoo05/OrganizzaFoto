@@ -33,17 +33,22 @@ jobs:
       - name: Esegui i test
         run: npm test
 
-      - name: Compila e pubblica l'installer nella Release (solo per i tag)
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # electron-builder carica installer + latest.yml nella Release del tag:
-        # è così che gli aggiornamenti automatici trovano le nuove versioni.
-        run: npm run release
-
-      - name: Compila soltanto (avvio manuale, nessuna pubblicazione)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Compila l'installer
         run: npm run build
+
+      # Pubblica gli allegati nella Release del tag: installer + latest.yml
+      # (per gli aggiornamenti automatici) + blockmap (aggiornamenti veloci).
+      - name: Pubblica nella Release (solo per i tag)
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          files: |
+            release/*.exe
+            release/latest.yml
+            release/*.blockmap
+          fail_on_unmatched_files: true
 
       - name: Allega l'installer come artefatto (avvio manuale)
         if: github.event_name == 'workflow_dispatch'
