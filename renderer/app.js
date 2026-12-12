@@ -358,12 +358,26 @@ $('btnCancelCopy').addEventListener('click', async () => {
 
 $('btnConfirm').addEventListener('click', async () => {
   if (!previewData) return;
-  const payloadGroups = previewData.planned.map((g) => ({
-    folderRel: g.folderRel,
-    eventName: g.eventName,
-    day: g.day, place: g.place,
-    items: g.items
-  }));
+  // NB: i gruppi dell'anteprima (planned) contengono "files", mentre i gruppi
+  // costruiti prima dell'anteprima contengono "items": alla copia vanno gli
+  // "items" dei gruppi costruiti (stesso ordine), con cartella/evento aggiornati.
+  const payloadGroups = previewData.planned.map((g, idx) => {
+    const builtGroup = previewData.groups && previewData.groups[idx];
+    const groupItems = (builtGroup && builtGroup.items && builtGroup.items.length)
+      ? builtGroup.items
+      : (g.files || []).map((f) => ({ srcPath: f.srcPath, fileName: f.fileName, size: f.size, hash: f.hash }));
+    return {
+      folderRel: g.folderRel,
+      eventName: g.eventName,
+      day: g.day, place: g.place,
+      items: groupItems
+    };
+  });
+  const totalItemsToCopy = payloadGroups.reduce((s, g) => s + (g.items ? g.items.length : 0), 0);
+  if (!totalItemsToCopy) {
+    setStatus('Errore: nessuna foto da copiare. Torna all\'anteprima e riprova.');
+    return;
+  }
   $('previewSection').classList.add('hidden');
   $('importMain').classList.remove('hidden');
   $('summaryArea').classList.add('hidden');
