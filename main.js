@@ -9,6 +9,7 @@ const { hashFile, copyAndVerify } = require('./lib/copy');
 const { parseExifFile, parseExifHeadFile, extractEmbeddedThumbnail, extractGps, toValidDate } = require('./lib/exif');
 const archiveLib = require('./lib/archive');
 const perceptual = require('./lib/perceptual');
+const reportLib = require('./lib/report');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 
@@ -317,56 +318,7 @@ function planGroups(destRoot, groups, destIndex) {
   return planned;
 }
 
-// ---------------- Libreria (ricerca e mappa) ----------------
-async function scanLibrary(root) {
-  const files = expandPaths([root]);
-  const items = [];
-  const geoCache = new Map();
-  let next = 0;
-  async function process(file) {
-    const stat = await fs.promises.stat(file).catch(() => null);
-    if (!stat) return;
-    const rel = path.relative(root, file);
-    const organized = core.parseOrganizedPath(rel);
-    const exif = await parseExifFile(file);
-    const gps = extractGps(exif);
-    const dateExif = toValidDate(exif && (exif.DateTimeOriginal || exif.CreateDate || exif.ModifyDate));
-    let place = organized ? organized.place : null;
-    let lat = gps ? gps.lat : null;
-    let lon = gps ? gps.lon : null;
-    if (!place && gps) {
-      const key = `${gps.lat.toFixed(3)},${gps.lon.toFixed(3)}`;
-      if (!geoCache.has(key)) geoCache.set(key, placeFromGps(gps));
-      place = geoCache.get(key);
-    }
-    if ((lat === null || lon === null) && place && geoDb) {
-      const city = geoDb.searchByName(place);
-      if (city) { lat = city.lat; lon = city.lon; }
-    }
-    const date = organized && organized.day ? new Date(organized.day + 'T12:00:00') : (dateExif || stat.mtime);
-    items.push({
-      srcPath: file,
-      fileName: path.basename(file),
-      size: stat.size,
-      dateISO: date.toISOString(),
-      day: organized ? organized.day : core.dayString(date),
-      year: organized ? organized.year : core.yearOf(core.dayString(date)),
-      place: place || '',
-      eventName: organized ? organized.eventName : '',
-      gps: (lat !== null && lon !== null) ? { lat, lon } : null,
-      relative: rel
-    });
-  }
-  async function worker() {
-    while (next < files.length) {
-      const i = next++;
-      try { await process(files[i]); } catch (_) { /* ignora il singolo file */ }
-    }
-  }
-  await Promise.all([worker(), worker(), worker()]);
-  items.sort((a, b) => String(b.dateISO).localeCompare(String(a.dateISO)));
-  return items;
-}
+// (La vecchia scansione "Libreria" è stata rimossa: ora ricerca e mappa vivono nella Galleria.)
 
 // ---------------- Riorganizza archivio, Galleria, memoria archivio ----------------
 function userDataFile(name) { return path.join(app.getPath('userData'), name); }
@@ -1041,17 +993,20 @@ async function scanGallery(rootInput, sender) {
     let city = '';
     let country = '';
     let placeLabel = '';
+    let mapLat = null;
+    let mapLon = null;
     if (parsed.organized) {
       placeLabel = parsed.organized.place || '';
       city = placeLabel.split(',')[0].trim();
       const found = geoDb ? geoDb.searchByNameLoose(city) : null;
-      if (found) country = core.countryNameIt(found.cc);
+      if (found) { country = core.countryNameIt(found.cc); mapLat = found.lat; mapLon = found.lon; }
     } else if (parsed.placeSeg) {
       const found = geoDb ? geoDb.searchByNameLoose(parsed.placeSeg) : null;
       if (found) {
         city = geoDb.displayName(found);
         country = core.countryNameIt(found.cc);
         placeLabel = geoDb.placeLabel(found);
+        mapLat = found.lat; mapLon = found.lon;
       } else {
         city = parsed.placeSeg;
         placeLabel = parsed.placeSeg;
@@ -1062,6 +1017,7 @@ async function scanGallery(rootInput, sender) {
       const mp = mainCityPlace(gps);
       if (mp) { city = mp.city; country = mp.country; placeLabel = mp.label; }
     }
+    if (gps) { mapLat = gps.lat; mapLon = gps.lon; }
     if (parsed.category === 'dc') placeLabel = 'Da controllare';
     const dateObj = new Date(entry.rawDateISO);
     const day = core.dayString(dateObj);
@@ -1081,7 +1037,7 @@ async function scanGallery(rootInput, sender) {
       make: entry.make || '', model: entry.model || '',
       deviceKey: entry.deviceKey,
       deviceLabel: archiveLib.deviceLabelFrom(entry.make, entry.model, entry.deviceKey),
-      gps,
+      gps, mapLat, mapLon,
       relPath: relPosix,
       dirRel: relDirOf,
       sourcePath: sourceByDest.get(relPosix) || null,
@@ -1230,6 +1186,152 @@ async function galleryMove(payload) {
   return { ok: true, newPath: destAbs, fileName: finalName };
 }
 
+async function verifyGalleryCopies(rootInput, sender) {
+  archiveSignal = { cancelled: false };
+  const root = path.resolve(rootInput);
+  const manifest = readManifest(root);
+  if (!manifest || !manifest.items) {
+    return { ok: false, message: 'In questa cartella non c\'è il promemoria delle copie riorganizzate: la verifica è disponibile per le cartelle create con «Riorganizza archivio».' };
+  }
+  const entries = Object.entries(manifest.items);
+  const missing = [];
+  const mismatched = [];
+  let checked = 0;
+  for (const [srcPath, e] of entries) {
+    if (archiveSignal.cancelled) break;
+    const destAbs = path.join(root, ...String(e.destRel).split('/'), e.finalName);
+    const label = `${e.destRel}/${e.finalName}`;
+    let stat = null;
+    try { stat = await fs.promises.stat(destAbs); } catch (_) { stat = null; }
+    if (!stat) { missing.push(label); checked++; continue; }
+    if (stat.size !== e.size) { mismatched.push(label); checked++; continue; }
+    const h = await hashFile(destAbs).catch(() => null);
+    if (h !== e.hash) mismatched.push(label);
+    checked++;
+    if (sender && checked % 10 === 0) {
+      sender.send('archive-progress', { job: 'verify', stage: 'verifica', done: checked, total: entries.length, fileName: e.finalName });
+    }
+  }
+  return {
+    ok: true, cancelled: archiveSignal.cancelled,
+    checked, total: entries.length, missing, mismatched
+  };
+}
+
+let galleryHashCache = null;
+function loadGalleryHashCache() {
+  if (!galleryHashCache) {
+    galleryHashCache = readJsonFile(userDataFile('gallery-hash-cache.json'), { entries: {} });
+    if (!galleryHashCache.entries) galleryHashCache.entries = {};
+  }
+  return galleryHashCache;
+}
+
+async function findGalleryDuplicates(rootInput, sender) {
+  archiveSignal = { cancelled: false };
+  const root = path.resolve(rootInput);
+  const marker = readJsonFile(archiveMarkerPath(root), null);
+  const rootKey = (marker && marker.archiveId) || root;
+  const cache = loadGalleryHashCache();
+  const files = expandPaths([root]).sort((a, b) => a.localeCompare(b));
+  const entries = new Array(files.length);
+  let next = 0;
+  let done = 0;
+  async function worker() {
+    while (next < files.length) {
+      if (archiveSignal.cancelled) return;
+      const i = next++;
+      const file = files[i];
+      try {
+        const stat = await fs.promises.stat(file);
+        const relPosix = path.relative(root, file).split(path.sep).join('/');
+        const key = `${rootKey}|${relPosix}|${stat.size}|${stat.mtimeMs}`;
+        let h = cache.entries[key];
+        if (!h) {
+          h = await hashFile(file);
+          if (h) cache.entries[key] = h;
+        }
+        entries[i] = { path: relPosix, hash: h, size: stat.size };
+      } catch (_) { entries[i] = null; }
+      done++;
+      if (done % 500 === 0) writeJsonAtomic(userDataFile('gallery-hash-cache.json'), cache);
+      if (sender && done % 10 === 0) {
+        sender.send('archive-progress', { job: 'duplicates', stage: 'duplicati', done, total: files.length, fileName: path.basename(file) });
+      }
+    }
+  }
+  await Promise.all([worker(), worker()]);
+  writeJsonAtomic(userDataFile('gallery-hash-cache.json'), cache);
+  // Dentro ogni gruppo, prima le copie già nel promemoria (quelle "vere"
+  // della raccolta), poi le altre: così si tiene il file originale della
+  // copia riorganizzata e si rimuovono solo le copie extra.
+  const manifest = readManifest(root);
+  const tracked = new Set();
+  if (manifest && manifest.items) {
+    for (const e of Object.values(manifest.items)) tracked.add(`${e.destRel}/${e.finalName}`);
+  }
+  const groups = reportLib.groupDuplicates(entries.filter(Boolean)).map((g) => ({
+    ...g,
+    paths: [...g.paths].sort((a, b) =>
+      ((tracked.has(a) ? 0 : 1) - (tracked.has(b) ? 0 : 1)) || a.localeCompare(b))
+  }));
+  return {
+    cancelled: archiveSignal.cancelled,
+    scanned: done,
+    groups
+  };
+}
+
+async function deleteGalleryCopies(payload) {
+  const root = path.resolve(payload.root);
+  const marker = readJsonFile(archiveMarkerPath(root), null);
+  if (!marker || !marker.archiveId) {
+    return { ok: false, message: 'Rimozione rifiutata: questa non è una cartella di copie riorganizzate (manca il promemoria del programma), quindi non tocco nessun file.' };
+  }
+  const deleted = [];
+  const errors = [];
+  for (const relPosix of payload.relPaths || []) {
+    const abs = path.resolve(root, ...String(relPosix).split('/'));
+    if (!isInsideDir(abs, root) || path.resolve(abs) === root) {
+      errors.push({ path: relPosix, message: 'Percorso fuori dalla cartella: ignorato' });
+      continue;
+    }
+    try {
+      await fs.promises.unlink(abs);
+      deleted.push(relPosix);
+    } catch (err) {
+      errors.push({ path: relPosix, message: err.message });
+    }
+  }
+  // Se una copia rimossa era nel promemoria, aggiornalo (le altre restano valide)
+  if (deleted.length) {
+    const manifest = readManifest(root);
+    if (manifest && manifest.items) {
+      for (const [src, e] of Object.entries(manifest.items)) {
+        if (deleted.includes(`${e.destRel}/${e.finalName}`)) delete manifest.items[src];
+      }
+      writeManifest(root, manifest);
+    }
+  }
+  return { ok: true, deleted, errors };
+}
+
+async function exportGalleryCsv(payload) {
+  let savePath = payload.savePath || null;
+  if (!savePath) {
+    const r = await dialog.showSaveDialog(mainWindow, {
+      title: 'Esporta elenco della galleria',
+      defaultPath: payload.defaultName || 'OrganizzaFoto-elenco.csv',
+      filters: [{ name: 'File CSV (Excel)', extensions: ['csv'] }]
+    });
+    if (r.canceled || !r.filePath) return { cancelled: true };
+    savePath = r.filePath;
+  }
+  const content = '\ufeff' + reportLib.buildCsv(payload.headers || [], payload.rows || []);
+  await fs.promises.writeFile(savePath, content, 'utf8');
+  return { ok: true, path: savePath };
+}
+
 // ---------------- IPC ----------------
 function registerIpc() {
   ipcMain.handle('get-defaults', () => ({
@@ -1338,7 +1440,6 @@ function registerIpc() {
     return summary;
   });
 
-  ipcMain.handle('scan-library', async (_e, root) => scanLibrary(root));
 
   ipcMain.handle('thumbnail', async (_e, filePath) => {
     try {
@@ -1413,6 +1514,20 @@ function registerIpc() {
 
   ipcMain.handle('gallery-move', async (_e, payload) => {
     try { return await galleryMove(payload); }
+    catch (err) { return { ok: false, message: err.message }; }
+  });
+
+  ipcMain.handle('gallery-verify', async (event, root) => verifyGalleryCopies(root, event.sender));
+
+  ipcMain.handle('gallery-find-duplicates', async (event, root) => findGalleryDuplicates(root, event.sender));
+
+  ipcMain.handle('gallery-delete-copies', async (_e, payload) => {
+    try { return await deleteGalleryCopies(payload); }
+    catch (err) { return { ok: false, message: err.message }; }
+  });
+
+  ipcMain.handle('gallery-export-csv', async (_e, payload) => {
+    try { return await exportGalleryCsv(payload || {}); }
     catch (err) { return { ok: false, message: err.message }; }
   });
 }

@@ -13,7 +13,6 @@ contextBridge.exposeInMainWorld('api', {
   previewOrganize: (payload) => ipcRenderer.invoke('preview-organize', payload),
   executeOrganize: (payload) => ipcRenderer.invoke('execute-organize', payload),
   cancelOrganize: () => ipcRenderer.invoke('cancel-organize'),
-  scanLibrary: (root) => ipcRenderer.invoke('scan-library', root),
   thumbnail: (p) => ipcRenderer.invoke('thumbnail', p),
   openInExplorer: (p) => ipcRenderer.invoke('open-in-explorer', p),
   checkUpdatesNow: () => ipcRenderer.invoke('check-updates-now'),
@@ -32,5 +31,9 @@ contextBridge.exposeInMainWorld('api', {
   galleryScan: (root) => ipcRenderer.invoke('gallery-scan', root),
   galleryThumbnail: (payload) => ipcRenderer.invoke('gallery-thumbnail', payload),
   galleryOpenImage: (p) => ipcRenderer.invoke('gallery-open-image', p),
-  galleryMove: (payload) => ipcRenderer.invoke('gallery-move', payload)
+  galleryMove: (payload) => ipcRenderer.invoke('gallery-move', payload),
+  galleryVerify: (root) => ipcRenderer.invoke('gallery-verify', root),
+  galleryFindDuplicates: (root) => ipcRenderer.invoke('gallery-find-duplicates', root),
+  galleryDeleteCopies: (payload) => ipcRenderer.invoke('gallery-delete-copies', payload),
+  galleryExportCsv: (payload) => ipcRenderer.invoke('gallery-export-csv', payload)
 });

@@ -7,12 +7,7 @@ const $ = (id) => document.getElementById(id);
 let items = [];            // foto in preparazione
 let destRoot = '';
 let previewData = null;    // { groups:[{day,year,place,eventName,folderRel,items,files}], missing:[...] }
-let libItems = [];
-let libRoot = '';
-let map = null;
-let markerLayer = null;
-let markersByPath = new Map();
-let scanningLib = false;
+// (vecchia scheda Libreria rimossa: ricerca e mappa sono ora nella Galleria)
 
 // ---------- utilità ----------
 function escapeHtml(s) {
@@ -174,10 +169,9 @@ document.querySelectorAll('.tab').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b === btn));
     const tab = btn.dataset.tab;
-    for (const [name, id] of [['import', 'tab-import'], ['archive', 'tab-archive'], ['gallery', 'tab-gallery'], ['library', 'tab-library']]) {
+    for (const [name, id] of [['import', 'tab-import'], ['archive', 'tab-archive'], ['gallery', 'tab-gallery']]) {
       $(id).classList.toggle('hidden', tab !== name);
     }
-    if (tab === 'library' && map) setTimeout(() => map.invalidateSize(), 80);
     if (tab === 'gallery') ensureGalleryInitialized();
   });
 });
@@ -202,7 +196,6 @@ $('btnDest').addEventListener('click', async () => {
     destRoot = chosen;
     $('destInput').value = chosen;
     localStorage.setItem('of_dest', chosen);
-    if (!libRoot || libRoot === $('libRootInput').value) { libRoot = chosen; $('libRootInput').value = chosen; }
     setStatus('Cartella di destinazione aggiornata.');
   }
 });
@@ -449,116 +442,48 @@ window.api.onOrganizeProgress((data) => {
   }
 });
 
-// ---------- libreria, ricerca e mappa ----------
-function initMap() {
-  if (map || typeof L === 'undefined') return;
-  map = L.map('map').setView([42.5, 12.5], 5);
+// ---------- Mappa dei luoghi (nella Galleria) ----------
+let galleryMap = null;
+let galleryMapLayer = null;
+
+function initGalleryMap() {
+  if (galleryMap || typeof L === 'undefined') return;
+  galleryMap = L.map('map').setView([42.5, 12.5], 5);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 18,
     attribution: '© OpenStreetMap'
-  }).addTo(map);
-  markerLayer = L.layerGroup().addTo(map);
+  }).addTo(galleryMap);
+  galleryMapLayer = L.layerGroup().addTo(galleryMap);
 }
 
-function filteredLibrary() {
-  const q = $('libSearchText').value.trim().toLowerCase();
-  const from = $('libFrom').value;
-  const to = $('libTo').value;
-  return libItems.filter((it) => {
-    if (from && it.day < from) return false;
-    if (to && it.day > to) return false;
-    if (q) {
-      const hay = `${it.place || ''} ${it.eventName || ''} ${it.fileName || ''} ${it.day || ''}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
-}
-
-function renderLibrary() {
-  const rows = filteredLibrary();
-  const list = $('libResults');
-  list.innerHTML = '';
-  $('libCount').textContent = libItems.length
-    ? `${rows.length} foto mostrate su ${libItems.length} in libreria. Clicca una foto per centrarla sulla mappa.`
-    : 'Non ancora caricata.';
-
-  for (const it of rows) {
-    const li = document.createElement('li');
-    li.className = 'photo-item lib-item';
-    const meta = document.createElement('div');
-    meta.className = 'photo-meta';
-    const name = document.createElement('div');
-    name.className = 'name'; name.textContent = it.fileName; name.title = it.srcPath;
-    const sub = document.createElement('div');
-    sub.className = 'sub';
-    sub.textContent = `${it.day || ''} · ${it.place || 'luogo sconosciuto'}${it.eventName ? ' · ' + it.eventName : ''}`;
-    const openBtn = document.createElement('button');
-    openBtn.className = 'btn btn-ghost btn-small';
-    openBtn.textContent = 'Mostra in Esplora risorse';
-    openBtn.addEventListener('click', (e) => { e.stopPropagation(); window.api.openInExplorer(it.srcPath); });
-    meta.appendChild(name); meta.appendChild(sub);
-    li.appendChild(makeThumb(it.srcPath));
-    li.appendChild(meta);
-    li.appendChild(openBtn);
-    li.addEventListener('click', () => {
-      document.querySelectorAll('.lib-item.selected').forEach((x) => x.classList.remove('selected'));
-      li.classList.add('selected');
-      const marker = markersByPath.get(it.srcPath);
-      if (marker && map) { map.setView(marker.getLatLng(), Math.max(map.getZoom(), 10)); marker.openPopup(); }
+function renderGalleryMap() {
+  initGalleryMap();
+  if (!galleryMap || !galleryMapLayer) return;
+  galleryMapLayer.clearLayers();
+  const bounds = [];
+  for (const it of galleryFiltered) {
+    if (it.mapLat == null || it.mapLon == null) continue;
+    const m = L.circleMarker([it.mapLat, it.mapLon], {
+      radius: 7, color: '#0f766e', weight: 2, fillColor: '#14b8a6', fillOpacity: 0.75
     });
-    list.appendChild(li);
+    m.bindPopup('<strong>' + escapeHtml(it.fileName) + '</strong><br>' +
+      escapeHtml(it.day || '') + ' · ' + escapeHtml(it.place || '') +
+      (it.eventName ? '<br>' + escapeHtml(it.eventName) : ''));
+    m.addTo(galleryMapLayer);
+    bounds.push([it.mapLat, it.mapLon]);
   }
-
-  // mappa
-  initMap();
-  if (map && markerLayer) {
-    markerLayer.clearLayers();
-    markersByPath = new Map();
-    const bounds = [];
-    for (const it of rows) {
-      if (!it.gps) continue;
-      const m = L.circleMarker([it.gps.lat, it.gps.lon], {
-        radius: 7, color: '#0f766e', weight: 2, fillColor: '#14b8a6', fillOpacity: 0.75
-      });
-      m.bindPopup(`<strong>${escapeHtml(it.fileName)}</strong><br>${escapeHtml(it.day || '')} · ${escapeHtml(it.place || '')}${it.eventName ? '<br>' + escapeHtml(it.eventName) : ''}`);
-      m.addTo(markerLayer);
-      markersByPath.set(it.srcPath, m);
-      bounds.push([it.gps.lat, it.gps.lon]);
-    }
-    if (bounds.length) {
-      try { map.fitBounds(bounds, { padding: [24, 24] }); } catch (_) {}
-    }
-    setTimeout(() => map.invalidateSize(), 60);
+  if (bounds.length) {
+    try { galleryMap.fitBounds(bounds, { padding: [24, 24] }); } catch (_) {}
   }
+  setTimeout(() => galleryMap.invalidateSize(), 60);
 }
 
-async function scanLibrary() {
-  if (scanningLib) return;
-  const root = $('libRootInput').value.trim();
-  if (!root) { setStatus('Scegli prima la cartella della libreria.'); return; }
-  scanningLib = true;
-  $('btnScanLibrary').disabled = true;
-  setStatus('Carico la libreria e leggo date e posizioni… può richiedere un po\' se ci sono molte foto.');
-  try {
-    libItems = await window.api.scanLibrary(root);
-    localStorage.setItem('of_libroot', root);
-    renderLibrary();
-    setStatus(`Libreria caricata: ${libItems.length} foto. Usa ricerca e mappa qui sotto.`);
-  } catch (err) {
-    setStatus('Errore durante la lettura della libreria: ' + err.message);
-  } finally {
-    scanningLib = false;
-    $('btnScanLibrary').disabled = false;
-  }
-}
-$('btnScanLibrary').addEventListener('click', scanLibrary);
-$('libSearchText').addEventListener('input', () => renderLibrary());
-$('libFrom').addEventListener('change', () => renderLibrary());
-$('libTo').addEventListener('change', () => renderLibrary());
-$('btnLibRoot').addEventListener('click', async () => {
-  const chosen = await window.api.chooseDestination($('libRootInput').value);
-  if (chosen) { $('libRootInput').value = chosen; libRoot = chosen; }
+$('btnGalleryMapToggle').addEventListener('click', () => {
+  const wrap = $('galleryMapWrap');
+  const show = wrap.classList.contains('hidden');
+  wrap.classList.toggle('hidden', !show);
+  $('btnGalleryMapToggle').textContent = show ? 'Nascondi la mappa' : 'Mostra la mappa dei luoghi';
+  if (show) renderGalleryMap();
 });
 
 // ---------- aggiornamenti ----------
@@ -1200,6 +1125,10 @@ window.api.onArchiveProgress((data) => {
     $('archiveProgressBar').style.width = pct + '%';
     $('archiveProgressText').textContent =
       `Copia: ${data.current} di ${data.total} · ${fmtSize(data.bytesDone)} di ${fmtSize(data.bytesTotal)} (${pct}%) — ${data.fileName || ''} · verificate ${data.copied}, già presenti ${data.alreadyDone || 0}`;
+  } else if (data.job === 'verify') {
+    $('galleryCount').textContent = `Verifico le copie… ${data.done} di ${data.total} — ${data.fileName || ''}`;
+  } else if (data.job === 'duplicates') {
+    $('galleryCount').textContent = `Cerco duplicati… ${data.done} di ${data.total} — ${data.fileName || ''}`;
   } else if (data.job === 'gallery') {
     $('galleryCount').textContent = `Carico la galleria… ${data.done} di ${data.total} foto${data.fileName ? ' — ' + data.fileName : ''}`;
   }
@@ -1262,6 +1191,7 @@ async function loadGallery() {
     sel.value = current;
     buildGalleryTree();
     applyGalleryFilters();
+    renderGalleryStats();
     setStatus(`Galleria caricata: ${galleryItems.length} foto. Clicca una miniatura per aprirla a schermo intero.`);
   } catch (err) {
     setStatus('Errore durante il caricamento della galleria: ' + err.message);
@@ -1329,6 +1259,7 @@ function applyGalleryFilters() {
   galleryShownCount = 0;
   $('galleryGrid').innerHTML = '';
   appendGalleryChunk();
+  if (typeof galleryMap !== 'undefined' && galleryMap && !$('galleryMapWrap').classList.contains('hidden')) renderGalleryMap();
 }
 
 function appendGalleryChunk() {
@@ -1420,6 +1351,7 @@ function openViewer(index) {
   updateViewer();
 }
 function closeViewer() {
+  stopSlideshow();
   $('viewerOverlay').classList.add('hidden');
   $('viewerImg').src = '';
   viewerItem = null;
@@ -1531,14 +1463,189 @@ $('gallerySearchText').addEventListener('input', applyGalleryFilters);
 $('galleryYear').addEventListener('change', applyGalleryFilters);
 $('galleryPlaceSelect').addEventListener('change', applyGalleryFilters);
 
+// ---------- Galleria: statistiche, verifica, duplicati, CSV, presentazione ----------
+
+function renderGalleryStats() {
+  const wrap = $('galleryStats');
+  if (!wrap) return;
+  if (!galleryItems.length) { wrap.innerHTML = ''; return; }
+  const totalSize = galleryItems.reduce((s, i) => s + (i.size || 0), 0);
+  const places = new Set(galleryItems.map((i) => i.place).filter(Boolean)).size;
+  const years = new Set(galleryItems.map((i) => i.year).filter(Boolean)).size;
+  const rawHeic = galleryItems.filter((i) => ['.heic', '.heif', '.arw', '.cr2', '.cr3', '.nef', '.dng', '.tif', '.tiff'].includes(i.ext || '')).length;
+  wrap.innerHTML =
+    '<span class="stat-pill"><strong>' + galleryItems.length + '</strong> foto</span>' +
+    '<span class="stat-pill"><strong>' + fmtSize(totalSize) + '</strong> totali</span>' +
+    '<span class="stat-pill"><strong>' + places + '</strong> luoghi</span>' +
+    '<span class="stat-pill"><strong>' + years + '</strong> anni</span>' +
+    (rawHeic ? '<span class="stat-pill"><strong>' + rawHeic + '</strong> RAW/HEIC</span>' : '');
+}
+
+async function galleryVerifyCopies() {
+  const root = galleryRootResolved || $('galleryRootInput').value.trim();
+  if (!root) { setStatus('Scegli prima la cartella della copia riorganizzata.'); return; }
+  const box = $('galleryActionSummary');
+  box.classList.add('hidden');
+  $('btnGalleryCancelAction').classList.remove('hidden');
+  $('btnGalleryVerify').disabled = true;
+  setStatus('Verifico le copie una per una (confronto impronte)…');
+  try {
+    const result = await window.api.galleryVerify(root);
+    box.innerHTML = '';
+    box.classList.remove('error');
+    const p = document.createElement('p');
+    if (!result.ok) {
+      box.classList.add('error');
+      p.textContent = result.message;
+    } else if (result.cancelled) {
+      p.textContent = `Verifica interrotta dopo ${result.checked} di ${result.total} copie. Mancanti finora: ${result.missing.length}, diverse: ${result.mismatched.length}.`;
+    } else if (!result.missing.length && !result.mismatched.length) {
+      p.innerHTML = '<strong>Tutto a posto:</strong> ' + result.checked + ' copie verificate, nessuna mancante o diversa dall\'originale.';
+    } else {
+      box.classList.add('error');
+      let html = '<strong>Attenzione:</strong> verificate ' + result.checked + ' copie.';
+      if (result.missing.length) html += '<br>Mancanti (' + result.missing.length + '):<br>' + result.missing.slice(0, 12).map(escapeHtml).join('<br>');
+      if (result.mismatched.length) html += '<br>Diverse dall\'originale (' + result.mismatched.length + '):<br>' + result.mismatched.slice(0, 12).map(escapeHtml).join('<br>');
+      p.innerHTML = html;
+    }
+    box.appendChild(p);
+    box.classList.remove('hidden');
+    setStatus(result.ok ? 'Verifica delle copie completata.' : 'Verifica non possibile: vedi il messaggio.');
+  } catch (err) {
+    setStatus('Errore durante la verifica: ' + err.message);
+  } finally {
+    $('btnGalleryCancelAction').classList.add('hidden');
+    $('btnGalleryVerify').disabled = false;
+  }
+}
+
+async function galleryFindDuplicateCopies() {
+  const root = galleryRootResolved || $('galleryRootInput').value.trim();
+  if (!root) { setStatus('Scegli prima la cartella della copia riorganizzata.'); return; }
+  $('btnGalleryCancelAction').classList.remove('hidden');
+  $('btnGalleryDuplicates').disabled = true;
+  setStatus('Cerco copie identiche (leggo le impronte, può richiedere un po\' con archivi grandi)…');
+  try {
+    const result = await window.api.galleryFindDuplicates(root);
+    if (result.cancelled) {
+      setStatus('Ricerca duplicati interrotta.');
+      return;
+    }
+    renderDupModal(result.groups || []);
+  } catch (err) {
+    setStatus('Errore durante la ricerca duplicati: ' + err.message);
+  } finally {
+    $('btnGalleryCancelAction').classList.add('hidden');
+    $('btnGalleryDuplicates').disabled = false;
+  }
+}
+
+function renderDupModal(groups) {
+  const list = $('dupList');
+  list.innerHTML = '';
+  $('dupError').classList.add('hidden');
+  if (!groups.length) {
+    const p = document.createElement('p');
+    p.textContent = 'Nessun duplicato esatto trovato in questa galleria.';
+    list.appendChild(p);
+  }
+  groups.forEach((group) => {
+    const div = document.createElement('div');
+    div.className = 'dup-group';
+    const head = document.createElement('strong');
+    head.textContent = group.paths.length + ' copie identiche · ' + fmtSize(group.size);
+    div.appendChild(head);
+    group.paths.forEach((relPath, i) => {
+      const label = document.createElement('label');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.dataset.dupPath = relPath;
+      cb.checked = i > 0;
+      cb.disabled = i === 0;
+      label.appendChild(cb);
+      label.appendChild(document.createTextNode(' ' + relPath + (i === 0 ? ' (verrà tenuta)' : '')));
+      div.appendChild(label);
+    });
+    list.appendChild(div);
+  });
+  $('dupModal').classList.remove('hidden');
+}
+
+$('dupCancel').addEventListener('click', () => $('dupModal').classList.add('hidden'));
+$('dupApply').addEventListener('click', async () => {
+  const selected = [...document.querySelectorAll('input[data-dup-path]:checked:not(:disabled)')]
+    .map((el) => el.dataset.dupPath);
+  if (!selected.length) {
+    setStatus('Seleziona almeno una copia da rimuovere.');
+    return;
+  }
+  $('dupApply').disabled = true;
+  try {
+    const result = await window.api.galleryDeleteCopies({ root: galleryRootResolved, relPaths: selected });
+    if (!result.ok) {
+      const err = $('dupError');
+      err.textContent = result.message;
+      err.classList.remove('hidden');
+      return;
+    }
+    $('dupModal').classList.add('hidden');
+    setStatus(`Rimosse ${result.deleted.length} copie duplicate${result.errors && result.errors.length ? ' · ' + result.errors.length + ' problemi' : ''}. Gli originali non sono stati toccati.`);
+    await loadGallery();
+  } catch (err) {
+    const errEl = $('dupError');
+    errEl.textContent = err.message;
+    errEl.classList.remove('hidden');
+  } finally {
+    $('dupApply').disabled = false;
+  }
+});
+
+async function galleryExportCsvFile() {
+  if (!galleryItems.length) { setStatus('Carica prima la galleria.'); return; }
+  const headers = ['Nome file', 'Data', 'Luogo', 'Cartella', 'Dispositivo', 'Formato', 'Dimensioni (byte)', 'GPS', 'Percorso copia', 'Originale (copia di)'];
+  const rows = galleryItems.map((i) => [
+    i.fileName, i.dateISO || '', i.place || '', i.dirRel || '', i.deviceLabel || '',
+    (i.ext || '').replace('.', '').toUpperCase(), i.size || 0,
+    i.gps ? i.gps.lat.toFixed(5) + ',' + i.gps.lon.toFixed(5) : '',
+    i.srcPath, i.sourcePath || ''
+  ]);
+  try {
+    const result = await window.api.galleryExportCsv({ headers, rows, defaultName: 'OrganizzaFoto-elenco.csv' });
+    if (result.cancelled) { setStatus('Esportazione annullata.'); return; }
+    if (!result.ok) { setStatus('Esportazione non riuscita: ' + (result.message || '')); return; }
+    setStatus('Elenco salvato in ' + result.path);
+  } catch (err) {
+    setStatus('Errore durante l\'esportazione: ' + err.message);
+  }
+}
+
+let slideshowTimer = null;
+function stopSlideshow() {
+  if (slideshowTimer) {
+    clearInterval(slideshowTimer);
+    slideshowTimer = null;
+  }
+  const btn = $('viewerPlay');
+  if (btn) btn.textContent = '▶ Presentazione automatica';
+}
+$('viewerPlay').addEventListener('click', () => {
+  if (slideshowTimer) { stopSlideshow(); return; }
+  if ($('viewerOverlay').classList.contains('hidden')) return;
+  slideshowTimer = setInterval(() => stepViewer(1), 3000);
+  $('viewerPlay').textContent = '⏸ Ferma la presentazione';
+});
+
+$('btnGalleryVerify').addEventListener('click', galleryVerifyCopies);
+$('btnGalleryDuplicates').addEventListener('click', galleryFindDuplicateCopies);
+$('btnGalleryExportCsv').addEventListener('click', galleryExportCsvFile);
+$('btnGalleryCancelAction').addEventListener('click', () => window.api.archiveCancel());
+
 // ---------- avvio ----------
 (async function init() {
   try {
     const defaults = await window.api.getDefaults();
     destRoot = localStorage.getItem('of_dest') || defaults.defaultDest;
-    libRoot = localStorage.getItem('of_libroot') || destRoot;
     $('destInput').value = destRoot;
-    $('libRootInput').value = libRoot;
     archiveSourceRoot = localStorage.getItem('of_archive_source') || '';
     archiveDestRoot = localStorage.getItem('of_archive_dest') || '';
     if (archiveSourceRoot) $('archiveSourceInput').value = archiveSourceRoot;

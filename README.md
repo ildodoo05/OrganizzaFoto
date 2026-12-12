@@ -66,8 +66,10 @@ Le cartelle create hanno forma:
 2024/2024-08-10 - Roma, Italia - Vacanza/<le tue foto>
 ```
 
-Nella scheda **«Libreria, ricerca e mappa»** puoi cercare le foto già
-organizzate per luogo, data e nome, e vedere la **mappa** dei luoghi.
+Nella **Galleria** puoi anche cercare per luogo, anno e nome, vedere la
+**mappa** dei luoghi, **verificare** che le copie corrispondano agli
+originali, **trovare i duplicati** esatti ed **esportare l'elenco** in CSV.
+(La vecchia scheda «Libreria» è stata rimossa perché la Galleria fa tutto.)
 
 Le foto e i dati personali non vengono mai caricati su GitHub: il repository
 contiene solo il programma.

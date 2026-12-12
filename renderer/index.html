@@ -26,7 +26,6 @@
     <button class="tab active" data-tab="import" type="button">1 · Importa e organizza</button>
     <button class="tab" data-tab="archive" type="button">2 · Riorganizza archivio</button>
     <button class="tab" data-tab="gallery" type="button">3 · Galleria</button>
-    <button class="tab" data-tab="library" type="button">4 · Ricerca e mappa</button>
   </nav>
 
   <main>
@@ -218,6 +217,19 @@
           <button id="btnGalleryScan" class="btn btn-primary" type="button">Carica / aggiorna la galleria</button>
           <span id="galleryCount" class="muted">Non ancora caricata.</span>
         </div>
+        <div id="galleryStats" class="stats-row"></div>
+        <div class="row gallery-tools">
+          <button id="btnGalleryMapToggle" class="btn btn-secondary btn-small" type="button">Mostra la mappa dei luoghi</button>
+          <button id="btnGalleryVerify" class="btn btn-ghost btn-small" type="button">Verifica le copie</button>
+          <button id="btnGalleryDuplicates" class="btn btn-ghost btn-small" type="button">Trova duplicati</button>
+          <button id="btnGalleryExportCsv" class="btn btn-ghost btn-small" type="button">Esporta elenco (CSV)</button>
+          <button id="btnGalleryCancelAction" class="btn btn-danger btn-small hidden" type="button">Interrompi</button>
+        </div>
+        <div id="galleryActionSummary" class="summary hidden"></div>
+        <div id="galleryMapWrap" class="hidden">
+          <div id="map" aria-label="Mappa dei luoghi delle foto"></div>
+          <p class="muted small">I punti sono le posizioni GPS delle foto (o il centro del luogo indicato nella cartella). La mappa usa le immagini di OpenStreetMap: senza connessione mostrerà comunque i punti.</p>
+        </div>
 
         <div class="gallery-layout">
           <aside>
@@ -232,47 +244,6 @@
       </div>
     </section>
 
-    <!-- =========================== LIBRERIA =========================== -->
-    <section id="tab-library" class="hidden">
-      <div class="card">
-        <h2>Libreria organizzata: ricerca e mappa</h2>
-        <div class="grid2">
-          <div class="field">
-            <label for="libRootInput">Cartella della libreria da cercare</label>
-            <div class="row">
-              <input id="libRootInput" type="text" readonly>
-              <button id="btnLibRoot" class="btn btn-small" type="button">Cambia…</button>
-            </div>
-          </div>
-          <div class="field">
-            <label for="libSearchText">Cerca per luogo, nome evento o nome file</label>
-            <input id="libSearchText" type="search" placeholder="Es. Roma, Vacanza, IMG_2024…">
-          </div>
-          <div class="field">
-            <label for="libFrom">Data da</label>
-            <input id="libFrom" type="date">
-          </div>
-          <div class="field">
-            <label for="libTo">Data a</label>
-            <input id="libTo" type="date">
-          </div>
-        </div>
-        <div class="row">
-          <button id="btnScanLibrary" class="btn btn-primary" type="button">Carica / aggiorna la libreria</button>
-          <span id="libCount" class="muted">Non ancora caricata.</span>
-        </div>
-
-        <div class="library-layout">
-          <div>
-            <ul id="libResults" class="lib-results"></ul>
-          </div>
-          <div>
-            <div id="map" aria-label="Mappa dei luoghi delle foto"></div>
-            <p class="muted small">I punti sulla mappa sono le posizioni GPS delle foto (o il centro del luogo indicato nel nome della cartella). La mappa usa le immagini di OpenStreetMap: senza connessione mostrerà comunque i punti.</p>
-          </div>
-        </div>
-      </div>
-    </section>
   </main>
 
   <!-- Visore a schermo intero (Galleria) -->
@@ -291,6 +262,7 @@
       <div class="viewer-actions">
         <button id="viewerOpenFolder" class="btn btn-secondary" type="button">Apri cartella in Esplora file</button>
         <button id="viewerFixPlace" class="btn btn-primary" type="button">Correggi luogo / sposta la copia…</button>
+        <button id="viewerPlay" class="btn btn-secondary" type="button">▶ Presentazione automatica</button>
       </div>
       <p class="small muted">Le correzioni valgono solo per la copia riorganizzata: gli originali non vengono mai toccati.</p>
     </aside>
@@ -314,6 +286,21 @@
       <div class="actions between">
         <button id="fixCancel" class="btn btn-secondary" type="button">Annulla</button>
         <button id="fixApply" class="btn btn-primary" type="button">Applica alla copia</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Duplicati (Galleria) -->
+  <div id="dupModal" class="modal-overlay hidden" role="dialog" aria-label="Foto duplicate">
+    <div class="modal-card dup-card">
+      <h3>Foto duplicate esatte</h3>
+      <p class="muted">Ho trovato foto con contenuto identico. La prima di ogni gruppo viene tenuta; se vuoi, rimuovi le altre **copie**
+        (solo le copie in questa cartella riorganizzata: gli originali non vengono mai toccati).</p>
+      <div id="dupList" class="dup-list"></div>
+      <p id="dupError" class="error-text hidden"></p>
+      <div class="actions between">
+        <button id="dupCancel" class="btn btn-secondary" type="button">Chiudi</button>
+        <button id="dupApply" class="btn btn-danger" type="button">Rimuovi le copie selezionate</button>
       </div>
     </div>
   </div>

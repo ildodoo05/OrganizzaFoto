@@ -157,3 +157,23 @@ test('impronta visiva: immagini quasi uguali hanno distanza bassa', () => {
   assert.ok(perceptual.hamming(a, flipped) > 40);
   assert.ok(perceptual.isVisuallySimilar(a, same));
 });
+
+test('CSV: intestazioni e virgolette corrette', () => {
+  const { buildCsv } = require('../lib/report');
+  const csv = buildCsv(['Nome', 'Luogo'], [['foto "bella".jpg', 'Roma, Italia'], ['semplice.jpg', 'Boston']]);
+  assert.ok(csv.startsWith('Nome,Luogo\r\n'));
+  assert.ok(csv.includes('"foto ""bella"".jpg","Roma, Italia"'));
+  assert.ok(csv.includes('semplice.jpg,Boston'));
+});
+
+test('duplicati esatti: raggruppa solo chi ha più copie', () => {
+  const { groupDuplicates } = require('../lib/report');
+  const groups = groupDuplicates([
+    { path: 'a.jpg', hash: 'aaa', size: 10 },
+    { path: 'b.jpg', hash: 'aaa', size: 10 },
+    { path: 'c.jpg', hash: 'ccc', size: 5 },
+    { path: 'd.jpg', hash: null, size: 5 }
+  ]);
+  assert.equal(groups.length, 1);
+  assert.deepEqual(groups[0].paths, ['a.jpg', 'b.jpg']);
+});
