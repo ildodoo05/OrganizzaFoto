@@ -1,0 +1,23 @@
+node_modules/
+release/
+dist/
+*.log
+# Foto e dati personali: MAI nel repository
+*.jpg
+*.jpeg
+*.png
+!build/icon.png
+!renderer/vendor/images/*.png
+*.heic
+*.heif
+*.tif
+*.tiff
+*.arw
+*.cr2
+*.cr3
+*.nef
+*.dng
+*.zip
+!resources/geonames.json.gz
+resources/geonames.json
+.DS_Store

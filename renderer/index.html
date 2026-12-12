@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.tile.openstreetmap.org; connect-src 'self' https://*.tile.openstreetmap.org blob: data:; font-src 'self' data:">
+  <title>OrganizzaFoto</title>
+  <link rel="stylesheet" href="vendor/leaflet.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="40" height="40"><rect x="4" y="6" width="56" height="52" rx="10" fill="#0f766e"/><rect x="10" y="12" width="44" height="40" rx="6" fill="#ffffff"/><circle cx="32" cy="24" r="6" fill="#f59e0b"/><path d="M10 46 L26 30 L36 40 L44 32 L54 46 Z" fill="#0f766e"/></svg>
+      </div>
+      <div>
+        <h1>OrganizzaFoto</h1>
+        <p>Foto ordinate per anno, data e luogo — le copie conservano date e metadati originali.</p>
+      </div>
+    </div>
+    <button id="btnCheckUpdates" class="btn btn-ghost" type="button">Controlla aggiornamenti</button>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="import" type="button">1 · Importa e organizza</button>
+    <button class="tab" data-tab="library" type="button">2 · Libreria, ricerca e mappa</button>
+  </nav>
+
+  <main>
+    <!-- =========================== IMPORTA =========================== -->
+    <section id="tab-import">
+      <div id="importMain">
+        <div class="card">
+          <div id="dropzone" class="dropzone" tabindex="0">
+            <svg viewBox="0 0 64 64" width="52" height="52" aria-hidden="true"><path d="M32 8v28m0-28L20 20m12-12 12 12" stroke="#0f766e" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 44v8a6 6 0 0 0 6 6h32a6 6 0 0 0 6-6v-8" stroke="#0f766e" stroke-width="5" fill="none" stroke-linecap="round"/></svg>
+            <h2>Trascina qui foto o intere cartelle</h2>
+            <p>JPG, PNG, HEIC, TIFF e RAW (ARW, CR2, NEF, DNG…)</p>
+            <div class="row">
+              <button id="btnChooseFiles" class="btn" type="button">Scegli foto…</button>
+              <button id="btnChooseFolders" class="btn btn-secondary" type="button">Scegli cartelle…</button>
+            </div>
+          </div>
+
+          <div class="grid2">
+            <div class="field">
+              <label for="destInput">Cartella di destinazione delle copie</label>
+              <div class="row">
+                <input id="destInput" type="text" readonly>
+                <button id="btnDest" class="btn btn-small" type="button">Cambia…</button>
+              </div>
+              <small>Le foto verranno copiate qui in cartelle come <code>2024/2024-08-10 - Roma, Italia - Vacanza</code>. Gli originali non vengono spostati né modificati.</small>
+            </div>
+            <div class="field">
+              <label for="globalEvent">Nome evento (facoltativo)</label>
+              <input id="globalEvent" type="text" placeholder="Es. Vacanza a Roma, Compleanno di mamma…">
+              <small>Puoi cambiarlo per ogni cartella nella schermata di anteprima.</small>
+            </div>
+          </div>
+
+          <div class="manual-box">
+            <div class="field grow">
+              <label for="manualPlace">Se manca il GPS: assegna un luogo a più foto insieme</label>
+              <div class="row">
+                <input id="manualPlace" type="text" placeholder="Es. Roma, Italia — oppure Mare Ionio">
+                <button id="btnManualPlace" class="btn btn-secondary" type="button">Assegna alle foto selezionate</button>
+              </div>
+              <small>Seleziona le foto con la casella a sinistra, scrivi il luogo e premi il pulsante.</small>
+            </div>
+          </div>
+
+          <div class="list-head">
+            <strong id="photoCount">Nessuna foto caricata</strong>
+            <div class="row">
+              <button id="btnRemoveSelected" class="btn btn-ghost btn-small" type="button">Rimuovi selezionate</button>
+              <button id="btnClear" class="btn btn-ghost btn-small" type="button">Svuota lista</button>
+            </div>
+          </div>
+          <ul id="photoList" class="photo-list"></ul>
+
+          <div id="progressArea" class="progress-area hidden">
+            <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+            <p id="progressText">Pronto.</p>
+            <button id="btnCancelCopy" class="btn btn-danger" type="button">Annulla copia</button>
+          </div>
+
+          <div id="summaryArea" class="summary hidden"></div>
+
+          <div class="actions">
+            <button id="btnPreview" class="btn btn-primary btn-big" type="button" disabled>Anteprima delle cartelle →</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Anteprima -->
+      <div id="previewSection" class="hidden">
+        <div class="card">
+          <h2>Anteprima delle cartelle</h2>
+          <p class="muted">Controlla dove andranno le copie. Le foto duplicate vengono saltate. Puoi correggere il nome dell'evento di ogni cartella. Nulla viene ancora copiato: conferma solo se sei d'accordo, oppure premi «Annulla» per tornare indietro senza fare nulla.</p>
+          <div id="previewWarnings"></div>
+          <div id="previewGroups"></div>
+          <div class="actions between">
+            <button id="btnBackPreview" class="btn btn-secondary btn-big" type="button">← Annulla e torna indietro</button>
+            <button id="btnConfirm" class="btn btn-primary btn-big" type="button">Conferma: copia le foto</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================== LIBRERIA =========================== -->
+    <section id="tab-library" class="hidden">
+      <div class="card">
+        <h2>Libreria organizzata: ricerca e mappa</h2>
+        <div class="grid2">
+          <div class="field">
+            <label for="libRootInput">Cartella della libreria da cercare</label>
+            <div class="row">
+              <input id="libRootInput" type="text" readonly>
+              <button id="btnLibRoot" class="btn btn-small" type="button">Cambia…</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="libSearchText">Cerca per luogo, nome evento o nome file</label>
+            <input id="libSearchText" type="search" placeholder="Es. Roma, Vacanza, IMG_2024…">
+          </div>
+          <div class="field">
+            <label for="libFrom">Data da</label>
+            <input id="libFrom" type="date">
+          </div>
+          <div class="field">
+            <label for="libTo">Data a</label>
+            <input id="libTo" type="date">
+          </div>
+        </div>
+        <div class="row">
+          <button id="btnScanLibrary" class="btn btn-primary" type="button">Carica / aggiorna la libreria</button>
+          <span id="libCount" class="muted">Non ancora caricata.</span>
+        </div>
+
+        <div class="library-layout">
+          <div>
+            <ul id="libResults" class="lib-results"></ul>
+          </div>
+          <div>
+            <div id="map" aria-label="Mappa dei luoghi delle foto"></div>
+            <p class="muted small">I punti sulla mappa sono le posizioni GPS delle foto (o il centro del luogo indicato nel nome della cartella). La mappa usa le immagini di OpenStreetMap: senza connessione mostrerà comunque i punti.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="statusbar">
+    <span id="statusText">Pronto.</span>
+    <span id="updateText" class="muted"></span>
+  </footer>
+
+  <script src="vendor/leaflet.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

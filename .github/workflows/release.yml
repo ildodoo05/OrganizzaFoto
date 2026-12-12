@@ -1,0 +1,53 @@
+name: Pubblica OrganizzaFoto
+
+# Si avvia quando viene pubblicato un tag di versione (es. v1.0.1)
+# oppure a mano dalla scheda Actions.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Scarica il codice
+        uses: actions/checkout@v4
+
+      - name: Prepara Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Installa le dipendenze
+        run: npm ci
+
+      - name: Controlla che il database dei luoghi ci sia
+        run: node scripts/prepare-geonames.js
+
+      - name: Esegui i test
+        run: npm test
+
+      - name: Compila e pubblica l'installer nella Release (solo per i tag)
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # electron-builder carica installer + latest.yml nella Release del tag:
+        # è così che gli aggiornamenti automatici trovano le nuove versioni.
+        run: npm run release
+
+      - name: Compila soltanto (avvio manuale, nessuna pubblicazione)
+        if: github.event_name == 'workflow_dispatch'
+        run: npm run build
+
+      - name: Allega l'installer come artefatto (avvio manuale)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrganizzaFoto-installer
+          path: release/*.exe

@@ -1,0 +1,78 @@
+{
+  "name": "organizzafoto",
+  "version": "1.0.0",
+  "description": "Organizza le tue foto in cartelle per anno, data e luogo. Copia le foto senza modificarle.",
+  "main": "main.js",
+  "author": "OrganizzaFoto",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/",
+    "prepare-geonames": "node scripts/prepare-geonames.js",
+    "build": "electron-builder --win nsis --publish never",
+    "build:win": "electron-builder --win nsis --publish never",
+    "release": "electron-builder --win nsis --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9",
+    "exifr": "^7.1.3",
+    "leaflet": "^1.9.4"
+  },
+  "devDependencies": {
+    "adm-zip": "^0.5.16",
+    "electron": "^33.4.11",
+    "electron-builder": "^26.18.0",
+    "piexifjs": "^1.0.6"
+  },
+  "build": {
+    "appId": "it.organizzafoto.app",
+    "productName": "OrganizzaFoto",
+    "copyright": "Copyright © 2026 OrganizzaFoto",
+    "asar": true,
+    "files": [
+      "main.js",
+      "preload.js",
+      "lib/**/*",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/geonames.json.gz",
+        "to": "geonames.json.gz"
+      }
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "OrganizzaFoto",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "ildodoo05",
+        "repo": "OrganizzaFoto",
+        "releaseType": "release"
+      }
+    ]
+  }
+}
