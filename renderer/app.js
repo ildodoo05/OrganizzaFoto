@@ -173,10 +173,12 @@ async function addPaths(paths) {
 document.querySelectorAll('.tab').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b === btn));
-    const lib = btn.dataset.tab === 'library';
-    $('tab-import').classList.toggle('hidden', lib);
-    $('tab-library').classList.toggle('hidden', !lib);
-    if (lib && map) setTimeout(() => map.invalidateSize(), 80);
+    const tab = btn.dataset.tab;
+    for (const [name, id] of [['import', 'tab-import'], ['archive', 'tab-archive'], ['gallery', 'tab-gallery'], ['library', 'tab-library']]) {
+      $(id).classList.toggle('hidden', tab !== name);
+    }
+    if (tab === 'library' && map) setTimeout(() => map.invalidateSize(), 80);
+    if (tab === 'gallery') ensureGalleryInitialized();
   });
 });
 
@@ -565,6 +567,956 @@ $('btnCheckUpdates').addEventListener('click', async () => {
   }
 });
 
+// ---------- Riorganizza archivio ----------
+let archiveSourceRoot = '';
+let archiveDestRoot = '';
+let archiveItems = [];
+let archivePendingProposals = [];
+let archiveOffsets = {};
+let archiveRenames = {};
+let archiveNodeOverrides = {};
+let archiveSelected = new Set();
+let archiveTreeData = null;
+let archiveDestStatusCache = null;
+let expandedArchiveNodes = new Set();
+let dragArchiveSrc = null;
+
+function fmtMinutesAbs(min) {
+  const a = Math.abs(min);
+  const h = Math.floor(a / 60);
+  const m = a % 60;
+  if (h && m) return `${h} h ${m} min`;
+  if (h) return `${h} h`;
+  return `${m} min`;
+}
+function confidenceBadgeClass(conf) {
+  const c = Number(conf) || 0;
+  if (c >= 70) return 'badge badge-ok';
+  if (c >= 50) return 'badge badge-mid';
+  return 'badge badge-low';
+}
+function prefixedNameRenderer(item) {
+  const d = new Date(item.correctedDateISO || item.rawDateISO);
+  if (isNaN(d.getTime())) return item.fileName;
+  const p = (n) => String(n).padStart(2, '0');
+  const day = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  return `${day}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}_${item.fileName}`;
+}
+
+const galleryThumbObserver = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (!e.isIntersecting) continue;
+    const img = e.target;
+    galleryThumbObserver.unobserve(img);
+    const p = img.dataset.path;
+    if (p) {
+      window.api.galleryThumbnail({ path: p, thumbKey: img.dataset.thumbKey || p })
+        .then((url) => { if (url) img.src = url; }).catch(() => {});
+    }
+  }
+}, { rootMargin: '240px' });
+
+function makeGalleryThumb(srcPath, thumbKey) {
+  const img = document.createElement('img');
+  img.alt = '';
+  img.loading = 'lazy';
+  img.dataset.path = srcPath || '';
+  img.dataset.thumbKey = thumbKey || srcPath || '';
+  galleryThumbObserver.observe(img);
+  return img;
+}
+
+async function checkArchiveDestStatus() {
+  const dest = $('archiveDestInput').value.trim();
+  const src = $('archiveSourceInput').value.trim();
+  if (!dest) { archiveDestStatusCache = null; return null; }
+  try {
+    archiveDestStatusCache = await window.api.archiveDestStatus({ destRoot: dest, sourceRoot: src || undefined });
+    const box = $('archivePrevStatus');
+    if (archiveDestStatusCache && archiveDestStatusCache.exists && archiveDestStatusCache.done > 0) {
+      box.innerHTML = `<strong>Copia precedente in questa cartella:</strong> ${archiveDestStatusCache.done} file già copiati e verificati` +
+        (archiveDestStatusCache.sourceMatches === false ? ' (da un altro archivio)' : '') +
+        `. Se premi «Conferma» la copia <u>riprende</u> da dove si era fermata; «Copia da capo» usa il piano attuale.`;
+      box.classList.remove('hidden');
+    } else {
+      box.classList.add('hidden');
+    }
+    return archiveDestStatusCache;
+  } catch (_) { return null; }
+}
+
+async function archiveAnalyzeAndShow() {
+  archiveSourceRoot = $('archiveSourceInput').value.trim();
+  archiveDestRoot = $('archiveDestInput').value.trim();
+  if (!archiveSourceRoot) { setStatus('Scegli prima la cartella degli originali.'); return; }
+  if (!archiveDestRoot) { setStatus('Scegli prima la cartella di destinazione della copia.'); return; }
+  if (archiveSourceRoot.toLowerCase() === archiveDestRoot.toLowerCase()) {
+    setStatus('Originali e destinazione non possono essere la stessa cartella.'); return;
+  }
+  $('btnArchiveAnalyze').disabled = true;
+  $('btnArchiveCancelAnalyze').classList.remove('hidden');
+  $('btnArchiveCancelCopy').classList.add('hidden');
+  $('archiveProgressArea').classList.remove('hidden');
+  $('archiveProgressBar').style.width = '0%';
+  $('archiveProgressText').textContent = 'Analizzo l\'archivio: leggo date, GPS, dispositivo e preparo i suggerimenti…';
+  $('archivePreviewSection').classList.add('hidden');
+  $('offsetArea').classList.add('hidden');
+  setStatus('Analisi dell\'archivio in corso (gli originali vengono solo letti)…');
+  try {
+    const result = await window.api.archiveAnalyze(archiveSourceRoot);
+    $('archiveProgressArea').classList.add('hidden');
+    if (result.cancelled) {
+      setStatus('Analisi interrotta: puoi riprovare quando vuoi, le parti già lette sono in cache.');
+      return;
+    }
+    archiveItems = result.items || [];
+    archivePendingProposals = result.proposals || [];
+    archiveOffsets = {};
+    archiveRenames = {};
+    archiveNodeOverrides = {};
+    archiveSelected = new Set();
+    const dcCount = archiveItems.filter((i) => i.category === 'dc').length;
+    $('archiveAnalyzeInfo').textContent =
+      `${archiveItems.length} foto · ${fmtSize(result.totalBytes)} · ${dcCount} «Da controllare»` +
+      (archivePendingProposals.length ? ` · ${archivePendingProposals.length} orologi da verificare` : '');
+    localStorage.setItem('of_archive_source', archiveSourceRoot);
+    localStorage.setItem('of_archive_dest', archiveDestRoot);
+    await checkArchiveDestStatus();
+    if (archivePendingProposals.length) {
+      renderOffsetProposals();
+      setStatus('Trovati possibili scarti dell\'orologio: confermali qui sotto prima dell\'anteprima.');
+    } else {
+      await recomputeAndShowPreview();
+    }
+  } catch (err) {
+    $('archiveProgressArea').classList.add('hidden');
+    setStatus('Errore durante l\'analisi: ' + err.message);
+  } finally {
+    $('btnArchiveAnalyze').disabled = false;
+    $('btnArchiveCancelAnalyze').classList.add('hidden');
+  }
+}
+
+function renderOffsetProposals() {
+  const area = $('offsetArea');
+  area.innerHTML = '';
+  area.classList.remove('hidden');
+  const first = archivePendingProposals[0];
+  const box = document.createElement('div');
+  box.className = 'offset-box';
+  const ahead = first.offsetMinutes < 0;
+  const howLong = fmtMinutesAbs(first.offsetMinutes);
+  const examplesHtml = (first.examples || []).map((e) => {
+    const same = e.visualDistance != null && e.visualDistance <= 10;
+    const vis = e.visualDistance == null ? 'immagini non confrontabili visivamente'
+      : same ? 'immagini molto simili' : 'immagini non molto simili fra loro';
+    return `<li><strong>${escapeHtml(e.cameraFile)}</strong> (macchina, corretta) ↔ <strong>${escapeHtml(e.phoneFile)}</strong> (telefono, GPS ${escapeHtml(e.gpsLabel)}): ${vis}</li>`;
+  }).join('');
+  box.innerHTML = `<h3>Confermi lo scarto dell'orologio?</h3>
+    <p>Forse l'orologio di <strong>${escapeHtml(first.deviceLabel)}</strong> è <strong>${ahead ? 'avanti' : 'indietro'} di ${howLong}</strong> rispetto al telefono.
+    Confrontando gli scatti dello stesso momento ho trovato ${first.matches} coincidenze${first.visualSimilar ? `, di cui ${first.visualSimilar} anche visivamente simili` : ''}.
+    La correzione varrebbe <strong>solo per l'ordinamento e le cartelle</strong>: i file copiati restano identici agli originali.</p>
+    ${examplesHtml ? `<ul>${examplesHtml}</ul>` : ''}
+    <p class="muted">Se non sei d'accordo, le foto di questa macchina resteranno con la loro data originale (e più foto finiranno in «Da controllare»).</p>
+    <div class="row">
+      <button class="btn btn-primary" data-offset-accept="${escapeHtml(first.deviceKey)}" type="button">Sì, correggi solo l'ordinamento</button>
+      <button class="btn btn-secondary" data-offset-reject="${escapeHtml(first.deviceKey)}" type="button">No, lascia com'è</button>
+    </div>`;
+  area.appendChild(box);
+  area.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+$('offsetArea').addEventListener('click', async (e) => {
+  const acceptBtn = e.target.closest('[data-offset-accept]');
+  const rejectBtn = e.target.closest('[data-offset-reject]');
+  const btn = acceptBtn || rejectBtn;
+  if (!btn) return;
+  const key = acceptBtn ? acceptBtn.dataset.offsetAccept : rejectBtn.dataset.offsetReject;
+  const proposal = archivePendingProposals.find((p) => p.deviceKey === key);
+  if (acceptBtn && proposal) archiveOffsets[key] = proposal.offsetMinutes;
+  archivePendingProposals = archivePendingProposals.filter((p) => p.deviceKey !== key);
+  if (archivePendingProposals.length) {
+    renderOffsetProposals();
+  } else {
+    $('offsetArea').classList.add('hidden');
+    await recomputeAndShowPreview();
+  }
+});
+
+async function recomputeAndShowPreview() {
+  setStatus('Preparo l\'anteprima con le correzioni confermate…');
+  const items = await window.api.archiveRecompute({
+    items: archiveItems, offsets: archiveOffsets, manualPlaces: {}
+  });
+  archiveItems = items;
+  archiveRenames = {};
+  archiveNodeOverrides = {};
+  archiveSelected = new Set();
+  expandedArchiveNodes = new Set();
+  await refreshArchiveTree();
+  $('archivePreviewSection').classList.remove('hidden');
+  $('archivePreviewSection').scrollIntoView({ behavior: 'smooth' });
+  const dcCount = archiveItems.filter((i) => i.category === 'dc').length;
+  setStatus(`Anteprima pronta: ${archiveItems.length} foto${dcCount ? `, di cui ${dcCount} «Da controllare»` : ''}. Nulla è stato ancora copiato.`);
+}
+
+async function refreshArchiveTree() {
+  const result = await window.api.archiveTree({
+    items: archiveItems, renames: archiveRenames, nodeOverrides: archiveNodeOverrides
+  });
+  archiveTreeData = result;
+  renderArchiveTree();
+  updateArchiveSpaceInfo();
+  const hasPrev = archiveDestStatusCache && archiveDestStatusCache.exists && archiveDestStatusCache.done > 0;
+  $('btnArchiveRestartCopy').classList.toggle('hidden', !hasPrev);
+  $('btnArchiveCopy').textContent = hasPrev
+    ? 'Conferma: riprendi / completa la copia'
+    : 'Conferma: copia l\'archivio riorganizzato';
+}
+
+function updateArchiveSpaceInfo() {
+  const seen = new Set();
+  let needed = 0;
+  let dups = 0;
+  for (const it of archiveItems) {
+    if (it.hash && seen.has(it.hash)) { dups++; continue; }
+    if (it.hash) seen.add(it.hash);
+    needed += it.size || 0;
+  }
+  $('archiveSpaceInfo').textContent =
+    `Da copiare: circa ${archiveItems.length - dups} foto (${fmtSize(needed)})` +
+    (dups ? ` · ${dups} duplicati esatti verranno saltati` : '') +
+    '. Lo spazio libero verrà ricontrollato un attimo prima della copia.';
+}
+
+function renderArchiveTree() {
+  const wrap = $('archiveTree');
+  wrap.innerHTML = '';
+  if (!archiveTreeData) return;
+  const assignments = archiveTreeData.assignments;
+  const itemsByDest = new Map();
+  for (const it of archiveItems) {
+    const a = assignments[it.srcPath];
+    if (!a) continue;
+    if (!itemsByDest.has(a.destRel)) itemsByDest.set(a.destRel, []);
+    itemsByDest.get(a.destRel).push(it);
+  }
+  for (const list of itemsByDest.values()) {
+    list.sort((x, y) => String(x.correctedDateISO || x.rawDateISO).localeCompare(String(y.correctedDateISO || y.rawDateISO)) ||
+      String(x.fileName).localeCompare(String(y.fileName)));
+  }
+  const tops = new Map();
+  for (const node of archiveTreeData.nodes) {
+    if (!tops.has(node.topSeg)) tops.set(node.topSeg, []);
+    tops.get(node.topSeg).push(node);
+  }
+
+  for (const [topSeg, leafNodes] of tops) {
+    const first = leafNodes[0];
+    const topDiv = document.createElement('div');
+    topDiv.className = 'archive-top';
+    const topLeaf = leafNodes.find((n) => n.isTop);
+    const topPlaceKey = topLeaf ? (topLeaf.placeKey || '__root__') : '__root__';
+    topDiv.dataset.dropBase = first.base;
+    topDiv.dataset.dropYear = first.year;
+    topDiv.dataset.dropPlaceKey = topPlaceKey;
+    topDiv.dataset.dropPlaceLabel = topLeaf ? (topLeaf.placeSeg || '') : '';
+
+    const head = document.createElement('div');
+    head.className = 'folder-head';
+    const renameTop = document.createElement('input');
+    renameTop.type = 'text';
+    renameTop.className = 'folder-rename';
+    renameTop.value = topSeg;
+    renameTop.title = 'Rinomina questa cartella (invio per confermare)';
+    renameTop.dataset.renameKey = `base|${first.base}|${first.year}`;
+    const topPath = document.createElement('span');
+    topPath.className = 'folder-path';
+    topPath.textContent = `${archiveDestRoot}\\${topSeg}`;
+    const totalCount = leafNodes.reduce((s, n) => s + n.count, 0);
+    const totalSize = leafNodes.reduce((s, n) => s + n.totalSize, 0);
+    const countSpan = document.createElement('span');
+    countSpan.className = 'muted';
+    countSpan.textContent = `${totalCount} foto · ${fmtSize(totalSize)}`;
+    head.appendChild(renameTop); head.appendChild(topPath); head.appendChild(countSpan);
+    topDiv.appendChild(head);
+
+    for (const node of leafNodes) {
+      const leaf = document.createElement('div');
+      leaf.className = 'archive-leaf' + (node.isTop ? ' flat' : '');
+      leaf.dataset.dropBase = node.base;
+      leaf.dataset.dropYear = node.year;
+      leaf.dataset.dropPlaceKey = node.placeKey || '__root__';
+      leaf.dataset.dropPlaceLabel = node.placeSeg || '';
+
+      const lhead = document.createElement('div');
+      lhead.className = 'folder-head';
+      if (!node.isTop) {
+        const renamePlace = document.createElement('input');
+        renamePlace.type = 'text';
+        renamePlace.className = 'folder-rename';
+        renamePlace.value = node.placeSeg || node.destRel;
+        renamePlace.title = 'Rinomina questa sottocartella (invio per confermare)';
+        renamePlace.dataset.renameKey = node.placeKey === '__dc__'
+          ? `dc|${node.base}|${node.year}`
+          : `place|${node.base}|${node.year}|${node.placeKey}`;
+        lhead.appendChild(renamePlace);
+      } else {
+        const s = document.createElement('strong');
+        s.textContent = 'Foto in questa cartella';
+        lhead.appendChild(s);
+      }
+      const lpath = document.createElement('span');
+      lpath.className = 'folder-path';
+      lpath.textContent = `${archiveDestRoot}\\${node.destRel.replace(/\//g, '\\')}`;
+      const lcount = document.createElement('span');
+      lcount.className = 'muted';
+      lcount.textContent = `${node.count} foto`;
+      lhead.appendChild(lpath); lhead.appendChild(lcount);
+      leaf.appendChild(lhead);
+
+      const thumbs = document.createElement('div');
+      thumbs.className = 'archive-thumbs';
+      const list = itemsByDest.get(node.destRel) || [];
+      const expanded = expandedArchiveNodes.has(node.destRel);
+      const shown = expanded ? list : list.slice(0, 12);
+      for (const item of shown) {
+        thumbs.appendChild(makeArchiveThumbCard(item));
+      }
+      leaf.appendChild(thumbs);
+      if (!expanded && list.length > 12) {
+        const more = document.createElement('button');
+        more.className = 'btn btn-ghost btn-small';
+        more.type = 'button';
+        more.textContent = `Mostra tutte le ${list.length} foto di questa cartella`;
+        more.addEventListener('click', () => {
+          expandedArchiveNodes.add(node.destRel);
+          renderArchiveTree();
+        });
+        leaf.appendChild(more);
+      }
+      topDiv.appendChild(leaf);
+    }
+    wrap.appendChild(topDiv);
+  }
+}
+
+function makeArchiveThumbCard(item) {
+  const card = document.createElement('div');
+  card.className = 'archive-thumb';
+  card.draggable = true;
+  card.dataset.srcPath = item.srcPath;
+  card.title = [item.reasons && item.reasons.join(' '), item.srcPath].filter(Boolean).join('\n');
+
+  const label = document.createElement('label');
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.dataset.selectSrc = item.srcPath;
+  cb.checked = archiveSelected.has(item.srcPath);
+  label.appendChild(cb);
+  label.appendChild(document.createTextNode(' Seleziona'));
+  card.appendChild(label);
+  card.appendChild(makeGalleryThumb(item.srcPath, item.srcPath));
+
+  const name = document.createElement('div');
+  name.className = 't-name';
+  name.textContent = item.fileName;
+  const sub = document.createElement('div');
+  sub.className = 't-sub';
+  const d = new Date(item.correctedDateISO || item.rawDateISO);
+  sub.textContent = `${fmtDate(item.correctedDateISO || item.rawDateISO)} · ${item.deviceLabel || ''}`;
+  card.appendChild(name);
+  card.appendChild(sub);
+
+  if (item.category === 'dc') {
+    const b = document.createElement('span');
+    b.className = 'badge badge-warn';
+    const sug = item.suggestedPlace ? item.suggestedPlace.label : 'luogo incerto';
+    b.textContent = `Da controllare · forse ${sug} (${item.confidence}% ${item.confidenceLabel || ''})`;
+    card.appendChild(b);
+  } else if (item.confidence != null && item.confidence < 95) {
+    const b = document.createElement('span');
+    b.className = confidenceBadgeClass(item.confidence);
+    b.textContent = `${item.confidence}% · ${item.confidenceLabel || ''}`;
+    card.appendChild(b);
+  } else if (item.assignedPlace) {
+    const b = document.createElement('span');
+    b.className = 'badge badge-ok';
+    b.textContent = item.assignedPlace.label;
+    card.appendChild(b);
+  }
+  if (item.reasons && item.reasons[0]) {
+    const why = document.createElement('div');
+    why.className = 't-why';
+    why.textContent = item.reasons[0];
+    card.appendChild(why);
+  }
+  return card;
+}
+
+$('archiveTree').addEventListener('change', (e) => {
+  const renameInput = e.target.closest('input.folder-rename');
+  if (renameInput) {
+    const key = renameInput.dataset.renameKey;
+    const value = renameInput.value.trim();
+    if (value) archiveRenames[key] = value;
+    else delete archiveRenames[key];
+    refreshArchiveTree();
+    return;
+  }
+  const cb = e.target.closest('input[data-select-src]');
+  if (cb) {
+    if (cb.checked) archiveSelected.add(cb.dataset.selectSrc);
+    else archiveSelected.delete(cb.dataset.selectSrc);
+  }
+});
+
+$('archiveTree').addEventListener('dragstart', (e) => {
+  const card = e.target.closest('.archive-thumb');
+  if (!card) return;
+  dragArchiveSrc = card.dataset.srcPath;
+  try { e.dataTransfer.setData('text/plain', dragArchiveSrc); } catch (_) {}
+  try { e.dataTransfer.effectAllowed = 'move'; } catch (_) {}
+});
+
+function dropTargetInfo(el) {
+  const node = el.closest('[data-drop-base]');
+  if (!node) return null;
+  return {
+    base: node.dataset.dropBase,
+    year: node.dataset.dropYear,
+    placeKey: node.dataset.dropPlaceKey,
+    placeLabel: node.dataset.dropPlaceLabel || ''
+  };
+}
+$('archiveTree').addEventListener('dragover', (e) => {
+  const info = dropTargetInfo(e.target);
+  if (!info) return;
+  e.preventDefault();
+  document.querySelectorAll('.archive-top.dragover, .archive-leaf.dragover').forEach((x) => {
+    if (x !== e.target.closest('.archive-leaf, .archive-top')) x.classList.remove('dragover');
+  });
+  const zone = e.target.closest('.archive-leaf') || e.target.closest('.archive-top');
+  if (zone) zone.classList.add('dragover');
+});
+$('archiveTree').addEventListener('dragleave', (e) => {
+  const zone = e.target.closest('.archive-leaf, .archive-top');
+  if (zone) zone.classList.remove('dragover');
+});
+$('archiveTree').addEventListener('drop', async (e) => {
+  const info = dropTargetInfo(e.target);
+  const src = dragArchiveSrc || (e.dataTransfer && e.dataTransfer.getData('text/plain'));
+  document.querySelectorAll('.dragover').forEach((x) => x.classList.remove('dragover'));
+  if (!info || !src) return;
+  e.preventDefault();
+  const item = archiveItems.find((i) => i.srcPath === src);
+  if (!item) return;
+  archiveNodeOverrides[src] = { base: info.base, year: info.year, placeKey: info.placeKey };
+  if (info.placeKey === '__dc__') {
+    item.assignedPlace = null;
+    item.category = 'dc';
+    item.reasons = ['Spostata in «Da controllare» da te in anteprima'];
+  } else if (info.placeKey !== '__root__' && info.placeLabel) {
+    item.assignedPlace = { city: info.placeLabel, country: (item.assignedPlace && item.assignedPlace.country) || '', label: info.placeLabel };
+    item.category = 'place';
+    item.confidence = 100;
+    item.reasons = ['Spostata in questa cartella da te in anteprima'];
+  }
+  dragArchiveSrc = null;
+  await refreshArchiveTree();
+  setStatus('Foto spostata nell\'anteprima. Ricordati di confermare la copia per salvarla davvero.');
+});
+
+async function assignArchivePlaceToSelected() {
+  const place = $('archiveManualPlace').value.trim();
+  if (!place) { setStatus('Scrivi prima il luogo da assegnare.'); return; }
+  if (!archiveSelected.size) { setStatus('Seleziona almeno una foto con la casella «Seleziona».'); return; }
+  const city = place.split(',')[0].trim();
+  const country = place.includes(',') ? place.slice(place.indexOf(',') + 1).trim() : '';
+  for (const src of [...archiveSelected]) {
+    const item = archiveItems.find((i) => i.srcPath === src);
+    if (!item) continue;
+    item.assignedPlace = { city, country, label: place };
+    item.suggestedPlace = item.assignedPlace;
+    item.category = 'place';
+    item.confidence = 100;
+    item.confidenceLabel = 'Alta';
+    item.reasons = ['Luogo assegnato da te a più foto insieme'];
+    delete archiveNodeOverrides[src];
+    delete item.nodeOverride;
+  }
+  archiveSelected = new Set();
+  $('archiveManualPlace').value = '';
+  await refreshArchiveTree();
+  setStatus(`Luogo «${place}» assegnato alle foto selezionate.`);
+}
+
+async function startArchiveCopy(restart) {
+  archiveSourceRoot = $('archiveSourceInput').value.trim();
+  archiveDestRoot = $('archiveDestInput').value.trim();
+  if (!archiveTreeData) return;
+  const prefixDates = $('archivePrefixDates').checked;
+  const assignments = [];
+  for (const item of archiveItems) {
+    const a = archiveTreeData.assignments[item.srcPath];
+    if (!a) continue;
+    assignments.push({
+      srcPath: item.srcPath, destRel: a.destRel,
+      fileName: item.fileName,
+      finalName: prefixDates ? prefixedNameRenderer(item) : item.fileName,
+      size: item.size, hash: item.hash, mtimeMs: item.mtimeMs
+    });
+  }
+  $('archiveProgressArea').classList.remove('hidden');
+  $('btnArchiveCancelCopy').classList.remove('hidden');
+  $('btnArchiveCopy').disabled = true;
+  $('btnArchiveRestartCopy').disabled = true;
+  $('archiveSummary').classList.add('hidden');
+  $('archiveProgressBar').style.width = '0%';
+  setStatus(restart ? 'Copia da capo in corso (con il piano attuale)…' : 'Copia in corso: ogni file viene verificato dopo la copia…');
+  try {
+    const result = await window.api.archiveCopy({
+      sourceRoot: archiveSourceRoot, destRoot: archiveDestRoot, assignments, restart: !!restart
+    });
+    $('archiveProgressArea').classList.add('hidden');
+    $('btnArchiveCancelCopy').classList.add('hidden');
+    const box = $('archiveSummary');
+    box.innerHTML = '';
+    box.classList.remove('error');
+    if (!result.ok) {
+      box.classList.add('error');
+      const p = document.createElement('p');
+      p.textContent = result.message || 'Copia non avviata.';
+      if (result.code === 'spazio-insufficiente') {
+        p.textContent += ` Servono circa ${fmtSize(result.neededBytes)}, liberi ${fmtSize(result.freeBytes)}.`;
+      }
+      box.appendChild(p);
+      box.classList.remove('hidden');
+      setStatus('Copia non avviata: controlla il messaggio qui sopra.');
+      return;
+    }
+    let html = '';
+    if (result.cancelled) {
+      html = `<strong>Copia interrotta.</strong> Copiate e verificate ${result.copied} foto` +
+        (result.alreadyDone ? `, ${result.alreadyDone} già presenti` : '') +
+        `. Puoi premere di nuovo «Conferma» per <u>riprendere</u> da dove si era fermata.`;
+    } else {
+      html = `<strong>Fatto!</strong> Copiate e verificate ${result.copied} foto` +
+        (result.alreadyDone ? `, ${result.alreadyDone} già c'erano (saltate)` : '') +
+        (result.skippedDuplicates ? `, ${result.skippedDuplicates} duplicati esatti saltati` : '') + '.';
+    }
+    if (result.errors && result.errors.length) {
+      box.classList.add('error');
+      html += `<br><strong>${result.errors.length} problemi:</strong><br>` +
+        result.errors.slice(0, 12).map((e) => escapeHtml(e.fileName) + ': ' + escapeHtml(e.message)).join('<br>');
+    }
+    const p = document.createElement('p');
+    p.innerHTML = html;
+    box.appendChild(p);
+    const row = document.createElement('div');
+    row.className = 'row';
+    const openBtn = document.createElement('button');
+    openBtn.className = 'btn btn-secondary'; openBtn.type = 'button';
+    openBtn.textContent = 'Apri la cartella della copia riorganizzata';
+    openBtn.addEventListener('click', () => window.api.openInExplorer(archiveDestRoot));
+    const galBtn = document.createElement('button');
+    galBtn.className = 'btn'; galBtn.type = 'button';
+    galBtn.textContent = 'Apri in Galleria';
+    galBtn.addEventListener('click', async () => {
+      document.querySelector('[data-tab="gallery"]').click();
+      $('galleryRootInput').value = archiveDestRoot;
+      await loadGallery();
+    });
+    row.appendChild(openBtn); row.appendChild(galBtn);
+    box.appendChild(row);
+    box.classList.remove('hidden');
+    setStatus(result.cancelled ? 'Copia interrotta: puoi riprenderla quando vuoi.' : 'Copia riorganizzata completata e verificata.');
+    await checkArchiveDestStatus();
+  } catch (err) {
+    $('archiveProgressArea').classList.add('hidden');
+    $('btnArchiveCancelCopy').classList.add('hidden');
+    setStatus('Errore durante la copia: ' + err.message);
+  } finally {
+    $('btnArchiveCopy').disabled = false;
+    $('btnArchiveRestartCopy').disabled = false;
+  }
+}
+
+$('btnArchiveSource').addEventListener('click', async () => {
+  const chosen = await window.api.chooseDestination($('archiveSourceInput').value || archiveSourceRoot);
+  if (chosen) {
+    $('archiveSourceInput').value = chosen;
+    archiveSourceRoot = chosen;
+    localStorage.setItem('of_archive_source', chosen);
+  }
+});
+$('btnArchiveDest').addEventListener('click', async () => {
+  const chosen = await window.api.chooseDestination($('archiveDestInput').value || archiveDestRoot);
+  if (chosen) {
+    $('archiveDestInput').value = chosen;
+    archiveDestRoot = chosen;
+    localStorage.setItem('of_archive_dest', chosen);
+    if (!$('galleryRootInput').value) $('galleryRootInput').value = chosen;
+    await checkArchiveDestStatus();
+  }
+});
+$('btnArchiveAnalyze').addEventListener('click', archiveAnalyzeAndShow);
+$('btnArchiveCancelAnalyze').addEventListener('click', () => window.api.archiveCancel());
+$('btnArchiveCancelCopy').addEventListener('click', () => window.api.archiveCancel());
+$('btnArchiveManualPlace').addEventListener('click', assignArchivePlaceToSelected);
+$('btnArchiveClearSelection').addEventListener('click', () => {
+  archiveSelected = new Set();
+  renderArchiveTree();
+});
+$('btnArchiveBack').addEventListener('click', () => {
+  $('archivePreviewSection').classList.add('hidden');
+  $('archiveSummary').classList.add('hidden');
+  setStatus('Anteprima annullata: nessuna foto è stata copiata. Gli originali sono intatti.');
+});
+$('btnArchiveCopy').addEventListener('click', () => startArchiveCopy(false));
+$('btnArchiveRestartCopy').addEventListener('click', () => startArchiveCopy(true));
+
+window.api.onArchiveProgress((data) => {
+  if (data.job === 'analyze') {
+    const pct = data.total ? Math.round((data.done / data.total) * 100) : 0;
+    $('archiveProgressBar').style.width = pct + '%';
+    $('archiveProgressText').textContent = `Analisi: ${data.done} di ${data.total} foto (${pct}%) — ${data.fileName || ''}`;
+  } else if (data.job === 'copy') {
+    const pct = data.bytesTotal ? Math.round((data.bytesDone / data.bytesTotal) * 100) : 0;
+    $('archiveProgressBar').style.width = pct + '%';
+    $('archiveProgressText').textContent =
+      `Copia: ${data.current} di ${data.total} · ${fmtSize(data.bytesDone)} di ${fmtSize(data.bytesTotal)} (${pct}%) — ${data.fileName || ''} · verificate ${data.copied}, già presenti ${data.alreadyDone || 0}`;
+  } else if (data.job === 'gallery') {
+    $('galleryCount').textContent = `Carico la galleria… ${data.done} di ${data.total} foto${data.fileName ? ' — ' + data.fileName : ''}`;
+  }
+});
+
+// ---------- Galleria ----------
+let galleryRootResolved = '';
+let galleryItems = [];
+let galleryFiltered = [];
+let galleryFolderFilter = '';
+let galleryShownCount = 0;
+const GALLERY_CHUNK = 240;
+let galleryInitialized = false;
+let viewerIndex = -1;
+let viewerItem = null;
+let fixItem = null;
+
+async function ensureGalleryInitialized() {
+  if (galleryInitialized) return;
+  galleryInitialized = true;
+  try {
+    const resolved = await window.api.archiveResolveRemembered('gallery');
+    if (resolved && resolved.path) {
+      $('galleryRootInput').value = resolved.path;
+      galleryRootResolved = resolved.path;
+      if (resolved.foundBySerial) {
+        $('galleryRememberNote').textContent =
+          `Archivio ritrovato automaticamente su ${resolved.path} (il disco è stato ricollegato con un'altra lettera; prima era ${resolved.previousPath || ''}).`;
+      }
+      await loadGallery();
+      return;
+    }
+  } catch (_) {}
+  const fallback = $('galleryRootInput').value || localStorage.getItem('of_archive_dest') || '';
+  if (fallback) {
+    $('galleryRootInput').value = fallback;
+    await loadGallery();
+  }
+}
+
+async function loadGallery() {
+  const root = $('galleryRootInput').value.trim();
+  if (!root) { setStatus('Scegli prima la cartella della copia riorganizzata.'); return; }
+  galleryRootResolved = root;
+  setStatus('Carico la galleria (le miniature vengono salvate in cache per restare veloci)…');
+  try {
+    const result = await window.api.galleryScan(root);
+    galleryItems = result.items || [];
+    localStorage.setItem('of_gallery_root', root);
+    // elenco luoghi per il filtro
+    const places = [...new Set(galleryItems.map((i) => i.place).filter(Boolean))].sort();
+    const sel = $('galleryPlaceSelect');
+    const current = sel.value;
+    sel.innerHTML = '<option value="">Tutti i luoghi</option>';
+    for (const p of places) {
+      const opt = document.createElement('option');
+      opt.value = p; opt.textContent = p;
+      sel.appendChild(opt);
+    }
+    sel.value = current;
+    buildGalleryTree();
+    applyGalleryFilters();
+    setStatus(`Galleria caricata: ${galleryItems.length} foto. Clicca una miniatura per aprirla a schermo intero.`);
+  } catch (err) {
+    setStatus('Errore durante il caricamento della galleria: ' + err.message);
+  }
+}
+
+function buildGalleryTree() {
+  const wrap = $('galleryTree');
+  wrap.innerHTML = '';
+  const counts = new Map();
+  for (const it of galleryItems) {
+    const segs = (it.dirRel || '').split('/').filter(Boolean);
+    for (let i = 1; i <= segs.length; i++) {
+      const key = segs.slice(0, i).join('/');
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  const allBtn = document.createElement('button');
+  allBtn.type = 'button';
+  allBtn.dataset.galleryDir = '';
+  allBtn.innerHTML = `Tutte le foto <span class="g-count">${galleryItems.length}</span>`;
+  if (!galleryFolderFilter) allBtn.classList.add('active');
+  wrap.appendChild(allBtn);
+
+  const dirs = [...counts.keys()].sort((a, b) => {
+    const da = a.split('/').length; const db = b.split('/').length;
+    return da - db || a.localeCompare(b);
+  });
+  for (const dir of dirs) {
+    const segs = dir.split('/');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.galleryDir = dir;
+    btn.style.paddingLeft = `${8 + (segs.length - 1) * 16}px`;
+    btn.innerHTML = `${escapeHtml(segs[segs.length - 1])} <span class="g-count">${counts.get(dir)}</span>`;
+    if (galleryFolderFilter === dir) btn.classList.add('active');
+    wrap.appendChild(btn);
+  }
+}
+
+$('galleryTree').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-gallery-dir]');
+  if (!btn) return;
+  galleryFolderFilter = btn.dataset.galleryDir;
+  buildGalleryTree();
+  applyGalleryFilters();
+});
+
+function applyGalleryFilters() {
+  const q = $('gallerySearchText').value.trim().toLowerCase();
+  const yearWanted = $('galleryYear').value.trim();
+  const placeWanted = $('galleryPlaceSelect').value;
+  galleryFiltered = galleryItems.filter((it) => {
+    if (galleryFolderFilter) {
+      if (!(it.dirRel === galleryFolderFilter || it.dirRel.startsWith(galleryFolderFilter + '/'))) return false;
+    }
+    if (placeWanted && it.place !== placeWanted) return false;
+    if (yearWanted && String(it.year || '') !== yearWanted && String(it.folderYear || '') !== yearWanted) return false;
+    if (q) {
+      const hay = `${it.place || ''} ${it.city || ''} ${it.fileName || ''} ${it.dirRel || ''} ${it.year || ''} ${it.deviceLabel || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  galleryShownCount = 0;
+  $('galleryGrid').innerHTML = '';
+  appendGalleryChunk();
+}
+
+function appendGalleryChunk() {
+  const grid = $('galleryGrid');
+  const slice = galleryFiltered.slice(galleryShownCount, galleryShownCount + GALLERY_CHUNK);
+  for (const item of slice) {
+    const idx = galleryFiltered.indexOf(item);
+    const card = document.createElement('div');
+    card.className = 'gallery-card';
+    card.dataset.galleryIndex = String(idx);
+    card.appendChild(makeGalleryThumb(item.srcPath, item.thumbKey));
+    const name = document.createElement('div');
+    name.className = 'g-name';
+    name.textContent = item.fileName;
+    name.title = item.srcPath;
+    const sub = document.createElement('div');
+    sub.className = 'g-sub';
+    sub.textContent = `${item.day || ''} · ${item.place || (item.category === 'dc' ? 'Da controllare' : '')} · ${(item.ext || '').replace('.', '').toUpperCase()}`;
+    const acts = document.createElement('div');
+    acts.className = 'g-actions';
+    const fixBtn = document.createElement('button');
+    fixBtn.type = 'button';
+    fixBtn.className = 'btn btn-ghost btn-small';
+    fixBtn.textContent = 'Correggi luogo / sposta';
+    fixBtn.dataset.fixSrc = item.srcPath;
+    acts.appendChild(fixBtn);
+    card.appendChild(name); card.appendChild(sub); card.appendChild(acts);
+    grid.appendChild(card);
+  }
+  galleryShownCount += slice.length;
+  $('galleryCount').textContent = galleryItems.length
+    ? `${galleryFiltered.length} foto mostrate su ${galleryItems.length} in galleria${galleryShownCount < galleryFiltered.length ? ` (caricate ${galleryShownCount}, scorri per altre)` : ''}`
+    : 'Nessuna foto trovata.';
+}
+
+const gallerySentinelObserver = new IntersectionObserver((entries) => {
+  if (entries.some((e) => e.isIntersecting) && galleryShownCount < galleryFiltered.length) {
+    appendGalleryChunk();
+  }
+}, { rootMargin: '600px' });
+gallerySentinelObserver.observe($('gallerySentinel'));
+
+$('galleryGrid').addEventListener('click', (e) => {
+  const fixBtn = e.target.closest('button[data-fix-src]');
+  if (fixBtn) {
+    const item = galleryItems.find((i) => i.srcPath === fixBtn.dataset.fixSrc);
+    if (item) openFixModal(item);
+    return;
+  }
+  const card = e.target.closest('.gallery-card');
+  if (!card) return;
+  openViewer(Number(card.dataset.galleryIndex));
+});
+
+async function updateViewer() {
+  const item = galleryFiltered[viewerIndex];
+  if (!item) return;
+  viewerItem = item;
+  $('viewerTitle').textContent = item.fileName;
+  $('viewerCounter').textContent = `${viewerIndex + 1} di ${galleryFiltered.length}`;
+  const rows = [
+    ['Data e ora', fmtDate(item.dateISO)],
+    ['Luogo', item.place || (item.category === 'dc' ? 'Da controllare' : '—')],
+    ['Cartella', item.dirRel || '(radice archivio)'],
+    ['Dispositivo', item.deviceLabel || '—'],
+    ['Produttore / modello', [item.make, item.model].filter(Boolean).join(' ') || '—'],
+    ['Formato', (item.ext || '').replace('.', '').toUpperCase()],
+    ['Dimensioni file', fmtSize(item.size)],
+    ['Coordinate GPS', item.gps ? `${item.gps.lat.toFixed(5)}, ${item.gps.lon.toFixed(5)}` : '— (foto senza GPS)']
+  ];
+  if (item.sourcePath) rows.push(['Copia di (originale)', item.sourcePath]);
+  $('viewerMeta').innerHTML = rows.map(([k, v]) =>
+    `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join('');
+  const img = $('viewerImg');
+  img.src = '';
+  $('viewerNoImage').classList.add('hidden');
+  const forPath = item.srcPath;
+  const url = await window.api.galleryOpenImage(forPath);
+  if (viewerItem && viewerItem.srcPath === forPath) {
+    if (url) { img.src = url; }
+    else { $('viewerNoImage').classList.remove('hidden'); }
+  }
+}
+
+function openViewer(index) {
+  if (index < 0 || index >= galleryFiltered.length) return;
+  viewerIndex = index;
+  $('viewerOverlay').classList.remove('hidden');
+  updateViewer();
+}
+function closeViewer() {
+  $('viewerOverlay').classList.add('hidden');
+  $('viewerImg').src = '';
+  viewerItem = null;
+}
+function stepViewer(delta) {
+  if (!galleryFiltered.length) return;
+  viewerIndex = (viewerIndex + delta + galleryFiltered.length) % galleryFiltered.length;
+  updateViewer();
+}
+$('viewerClose').addEventListener('click', closeViewer);
+$('viewerPrev').addEventListener('click', () => stepViewer(-1));
+$('viewerNext').addEventListener('click', () => stepViewer(1));
+$('viewerOverlay').addEventListener('click', (e) => {
+  if (e.target === $('viewerOverlay')) closeViewer();
+});
+document.addEventListener('keydown', (e) => {
+  if ($('viewerOverlay').classList.contains('hidden')) return;
+  if (e.key === 'Escape') closeViewer();
+  else if (e.key === 'ArrowLeft') stepViewer(-1);
+  else if (e.key === 'ArrowRight') stepViewer(1);
+});
+$('viewerOpenFolder').addEventListener('click', () => {
+  if (!viewerItem) return;
+  const folder = galleryRootResolved +
+    (viewerItem.dirRel ? '\\' + viewerItem.dirRel.split('/').join('\\') : '');
+  window.api.openInExplorer(folder);
+});
+$('viewerFixPlace').addEventListener('click', () => {
+  if (viewerItem) openFixModal(viewerItem);
+});
+
+function openFixModal(item) {
+  fixItem = item;
+  $('fixModalFile').textContent = `${item.fileName} — ora in: ${item.dirRel || '(radice)'}${item.place ? ' · ' + item.place : ''}`;
+  const sel = $('fixFolderSelect');
+  sel.innerHTML = '<option value="">— scegli una cartella —</option>';
+  const dirs = [...new Set(galleryItems.map((i) => i.dirRel || ''))].sort();
+  for (const dir of dirs) {
+    const opt = document.createElement('option');
+    opt.value = galleryRootResolved + (dir ? '\\' + dir.split('/').join('\\') : '');
+    opt.textContent = dir || '(radice dell\'archivio)';
+    if (dir === (item.dirRel || '')) opt.selected = true;
+    sel.appendChild(opt);
+  }
+  $('fixPlaceInput').value = '';
+  $('fixModalError').classList.add('hidden');
+  $('fixModal').classList.remove('hidden');
+}
+$('fixCancel').addEventListener('click', () => $('fixModal').classList.add('hidden'));
+$('fixApply').addEventListener('click', async () => {
+  if (!fixItem) return;
+  const chosenFolder = $('fixFolderSelect').value;
+  const placeText = $('fixPlaceInput').value.trim();
+  let destFolderAbs = chosenFolder;
+  const currentIsChosen = chosenFolder &&
+    chosenFolder.toLowerCase() === (galleryRootResolved + (fixItem.dirRel ? '\\' + fixItem.dirRel.split('/').join('\\') : '')).toLowerCase();
+  if (!destFolderAbs || currentIsChosen) {
+    if (!placeText) {
+      const err = $('fixModalError');
+      err.textContent = 'Scegli una cartella oppure scrivi il nuovo luogo.';
+      err.classList.remove('hidden');
+      return;
+    }
+    const citySeg = sanitizeSegment(placeText.split(',')[0]);
+    if (!citySeg) {
+      const err = $('fixModalError');
+      err.textContent = 'Nome del luogo non valido.';
+      err.classList.remove('hidden');
+      return;
+    }
+    const firstSeg = (fixItem.dirRel || '').split('/').filter(Boolean)[0] || '';
+    destFolderAbs = galleryRootResolved + (firstSeg ? '\\' + firstSeg : '') + '\\' + citySeg;
+  }
+  $('fixApply').disabled = true;
+  try {
+    const result = await window.api.galleryMove({
+      galleryRoot: galleryRootResolved, srcPath: fixItem.srcPath, destFolderAbs
+    });
+    if (!result.ok) {
+      const err = $('fixModalError');
+      err.textContent = result.message || 'Operazione non riuscita.';
+      err.classList.remove('hidden');
+      return;
+    }
+    $('fixModal').classList.add('hidden');
+    closeViewer();
+    setStatus(`Copia spostata in ${result.newPath}. L'originale non è stato toccato.`);
+    await loadGallery();
+  } catch (err) {
+    const errEl = $('fixModalError');
+    errEl.textContent = err.message;
+    errEl.classList.remove('hidden');
+  } finally {
+    $('fixApply').disabled = false;
+  }
+});
+
+$('btnGalleryRoot').addEventListener('click', async () => {
+  const chosen = await window.api.chooseDestination($('galleryRootInput').value || galleryRootResolved);
+  if (chosen) {
+    $('galleryRootInput').value = chosen;
+    galleryRootResolved = chosen;
+    localStorage.setItem('of_gallery_root', chosen);
+    await loadGallery();
+  }
+});
+$('btnGalleryScan').addEventListener('click', loadGallery);
+$('gallerySearchText').addEventListener('input', applyGalleryFilters);
+$('galleryYear').addEventListener('change', applyGalleryFilters);
+$('galleryPlaceSelect').addEventListener('change', applyGalleryFilters);
+
 // ---------- avvio ----------
 (async function init() {
   try {
@@ -573,6 +1525,12 @@ $('btnCheckUpdates').addEventListener('click', async () => {
     libRoot = localStorage.getItem('of_libroot') || destRoot;
     $('destInput').value = destRoot;
     $('libRootInput').value = libRoot;
+    archiveSourceRoot = localStorage.getItem('of_archive_source') || '';
+    archiveDestRoot = localStorage.getItem('of_archive_dest') || '';
+    if (archiveSourceRoot) $('archiveSourceInput').value = archiveSourceRoot;
+    if (archiveDestRoot) $('archiveDestInput').value = archiveDestRoot;
+    const savedGallery = localStorage.getItem('of_gallery_root') || '';
+    if (savedGallery) $('galleryRootInput').value = savedGallery;
   } catch (_) { /* resta vuoto */ }
   renderPhotoList();
   setStatus('Pronto. Trascina foto o cartelle qui sopra per iniziare.');

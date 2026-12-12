@@ -18,5 +18,19 @@ contextBridge.exposeInMainWorld('api', {
   openInExplorer: (p) => ipcRenderer.invoke('open-in-explorer', p),
   checkUpdatesNow: () => ipcRenderer.invoke('check-updates-now'),
   onOrganizeProgress: (cb) => ipcRenderer.on('organize-progress', (_e, data) => cb(data)),
-  onUpdateStatus: (cb) => ipcRenderer.on('update-status', (_e, data) => cb(data))
+  onUpdateStatus: (cb) => ipcRenderer.on('update-status', (_e, data) => cb(data)),
+  // Riorganizza archivio
+  archiveAnalyze: (sourceRoot) => ipcRenderer.invoke('archive-analyze', sourceRoot),
+  archiveCancel: () => ipcRenderer.invoke('archive-cancel'),
+  archiveRecompute: (payload) => ipcRenderer.invoke('archive-recompute', payload),
+  archiveTree: (payload) => ipcRenderer.invoke('archive-tree', payload),
+  archiveCopy: (payload) => ipcRenderer.invoke('archive-copy', payload),
+  archiveDestStatus: (payload) => ipcRenderer.invoke('archive-dest-status', payload),
+  archiveResolveRemembered: (kind) => ipcRenderer.invoke('archive-resolve-remembered', kind),
+  onArchiveProgress: (cb) => ipcRenderer.on('archive-progress', (_e, data) => cb(data)),
+  // Galleria
+  galleryScan: (root) => ipcRenderer.invoke('gallery-scan', root),
+  galleryThumbnail: (payload) => ipcRenderer.invoke('gallery-thumbnail', payload),
+  galleryOpenImage: (p) => ipcRenderer.invoke('gallery-open-image', p),
+  galleryMove: (payload) => ipcRenderer.invoke('gallery-move', payload)
 });

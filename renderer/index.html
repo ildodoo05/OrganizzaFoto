@@ -24,7 +24,9 @@
 
   <nav class="tabs" role="tablist">
     <button class="tab active" data-tab="import" type="button">1 · Importa e organizza</button>
-    <button class="tab" data-tab="library" type="button">2 · Libreria, ricerca e mappa</button>
+    <button class="tab" data-tab="archive" type="button">2 · Riorganizza archivio</button>
+    <button class="tab" data-tab="gallery" type="button">3 · Galleria</button>
+    <button class="tab" data-tab="library" type="button">4 · Ricerca e mappa</button>
   </nav>
 
   <main>
@@ -107,6 +109,129 @@
       </div>
     </section>
 
+    <!-- =========================== RIORGANIZZA ARCHIVIO =========================== -->
+    <section id="tab-archive" class="hidden">
+      <div class="card">
+        <h2>Riorganizza un intero archivio (copia)</h2>
+        <p class="muted">Per un hard disk con molte foto (anche ~70 GB) già divise in cartelle, scattate con telefono <em>e</em> macchina fotografica.
+          Gli **originali non vengono mai modificati, spostati o cancellati**: viene creata una copia riorganizzata nella cartella di destinazione che scegli tu.
+          Prima di copiare, il programma controlla lo **spazio libero**, mostra l'**avanzamento**, si può **interrompere e riprendere**, e ogni copia viene **verificata**.</p>
+
+        <div class="grid2">
+          <div class="field">
+            <label for="archiveSourceInput">Cartella degli originali (archivio attuale)</label>
+            <div class="row">
+              <input id="archiveSourceInput" type="text" readonly placeholder="Es. E:\Foto originali">
+              <button id="btnArchiveSource" class="btn btn-small" type="button">Scegli…</button>
+            </div>
+            <small>Può contenere cartelle come «New York» con foto di New York <em>e</em> di Boston: verranno separate in «New York 2026/New York» e «New York 2026/Boston».</small>
+          </div>
+          <div class="field">
+            <label for="archiveDestInput">Cartella dove creare la copia riorganizzata</label>
+            <div class="row">
+              <input id="archiveDestInput" type="text" readonly placeholder="Es. E:\Foto riorganizzate">
+              <button id="btnArchiveDest" class="btn btn-small" type="button">Scegli…</button>
+            </div>
+            <small>Non deve stare dentro la cartella degli originali.</small>
+          </div>
+        </div>
+
+        <div class="row">
+          <label class="check-label"><input id="archivePrefixDates" type="checkbox"> Aggiungi prefisso data/ora ai nomi delle copie (2026-06-03_160509_NOME)</label>
+        </div>
+        <div id="archivePrevStatus" class="summary hidden"></div>
+
+        <div class="row" style="margin-top:14px">
+          <button id="btnArchiveAnalyze" class="btn btn-primary btn-big" type="button">Analizza l'archivio</button>
+          <button id="btnArchiveCancelAnalyze" class="btn btn-danger hidden" type="button">Interrompi analisi</button>
+          <span id="archiveAnalyzeInfo" class="muted"></span>
+        </div>
+
+        <div id="archiveProgressArea" class="progress-area hidden">
+          <div class="progress-track"><div id="archiveProgressBar" class="progress-bar"></div></div>
+          <p id="archiveProgressText">Pronto.</p>
+          <button id="btnArchiveCancelCopy" class="btn btn-danger hidden" type="button">Interrompi copia (potrai riprenderla)</button>
+        </div>
+
+        <div id="offsetArea" class="hidden"></div>
+
+        <div id="archivePreviewSection" class="hidden">
+          <h2 style="margin-top:22px">Anteprima: albero delle nuove cartelle</h2>
+          <p class="muted">Niente è stato ancora copiato. Puoi <strong>rinominare</strong> le cartelle, <strong>trascinare</strong> una foto da una cartella all'altra,
+            e <strong>assegnare un luogo a più foto insieme</strong> (seleziona le foto con la casella). Le foto in «Da controllare» non sono state indovinate: spostale o assegna loro un luogo.
+            Per ogni foto vedi perché è stata messa lì e quanto ci si può fidare.</p>
+
+          <div class="manual-box">
+            <div class="field grow">
+              <label for="archiveManualPlace">Assegna un luogo alle foto selezionate qui sotto</label>
+              <div class="row">
+                <input id="archiveManualPlace" type="text" placeholder="Es. Boston, Stati Uniti — oppure Numana">
+                <button id="btnArchiveManualPlace" class="btn btn-secondary" type="button">Assegna luogo</button>
+                <button id="btnArchiveClearSelection" class="btn btn-ghost" type="button">Deseleziona tutto</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="archiveSpaceInfo" class="muted" style="margin:10px 0"></div>
+          <div id="archiveTree"></div>
+
+          <div id="archiveSummary" class="summary hidden"></div>
+
+          <div class="actions between">
+            <button id="btnArchiveBack" class="btn btn-secondary btn-big" type="button">← Annulla e torna indietro</button>
+            <span>
+              <button id="btnArchiveRestartCopy" class="btn btn-ghost btn-big hidden" type="button">Copia da capo (nuovo piano)</button>
+              <button id="btnArchiveCopy" class="btn btn-primary btn-big" type="button">Conferma: copia l'archivio riorganizzato</button>
+            </span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================== GALLERIA =========================== -->
+    <section id="tab-gallery" class="hidden">
+      <div class="card">
+        <h2>Galleria delle foto riorganizzate</h2>
+        <div class="grid2">
+          <div class="field">
+            <label for="galleryRootInput">Cartella della copia riorganizzata</label>
+            <div class="row">
+              <input id="galleryRootInput" type="text" readonly placeholder="Si ricorda da sola, anche se cambia la lettera del disco">
+              <button id="btnGalleryRoot" class="btn btn-small" type="button">Cambia…</button>
+            </div>
+            <small id="galleryRememberNote">Se hai già riorganizzato un archivio, la cartella viene ritrovata automaticamente.</small>
+          </div>
+          <div class="field">
+            <label for="gallerySearchText">Cerca per luogo, anno o nome</label>
+            <input id="gallerySearchText" type="search" placeholder="Es. Boston, 2026, IMG_">
+          </div>
+          <div class="field">
+            <label for="galleryYear">Anno</label>
+            <input id="galleryYear" type="number" min="1900" max="2100" placeholder="Tutti">
+          </div>
+          <div class="field">
+            <label for="galleryPlaceSelect">Luogo</label>
+            <select id="galleryPlaceSelect"><option value="">Tutti i luoghi</option></select>
+          </div>
+        </div>
+        <div class="row">
+          <button id="btnGalleryScan" class="btn btn-primary" type="button">Carica / aggiorna la galleria</button>
+          <span id="galleryCount" class="muted">Non ancora caricata.</span>
+        </div>
+
+        <div class="gallery-layout">
+          <aside>
+            <h3 style="margin:8px 0">Cartelle (come sul disco)</h3>
+            <div id="galleryTree" class="gallery-tree"></div>
+          </aside>
+          <div>
+            <div id="galleryGrid" class="gallery-grid"></div>
+            <div id="gallerySentinel" class="muted small" style="padding:8px">…</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- =========================== LIBRERIA =========================== -->
     <section id="tab-library" class="hidden">
       <div class="card">
@@ -149,6 +274,49 @@
       </div>
     </section>
   </main>
+
+  <!-- Visore a schermo intero (Galleria) -->
+  <div id="viewerOverlay" class="viewer-overlay hidden" role="dialog" aria-label="Foto a schermo intero">
+    <button id="viewerClose" class="viewer-btn viewer-close" type="button" title="Chiudi (Esc)">✕</button>
+    <button id="viewerPrev" class="viewer-btn viewer-prev" type="button" title="Foto precedente (←)">‹</button>
+    <button id="viewerNext" class="viewer-btn viewer-next" type="button" title="Foto successiva (→)">›</button>
+    <div class="viewer-main">
+      <img id="viewerImg" alt="">
+      <div id="viewerNoImage" class="viewer-noimage hidden">Anteprima a schermo intero non disponibile per questo formato su questo PC (la miniatura in galleria resta visibile quando possibile).</div>
+      <div class="viewer-caption"><span id="viewerCounter"></span></div>
+    </div>
+    <aside class="viewer-side">
+      <h3 id="viewerTitle">Foto</h3>
+      <dl id="viewerMeta" class="viewer-meta"></dl>
+      <div class="viewer-actions">
+        <button id="viewerOpenFolder" class="btn btn-secondary" type="button">Apri cartella in Esplora file</button>
+        <button id="viewerFixPlace" class="btn btn-primary" type="button">Correggi luogo / sposta la copia…</button>
+      </div>
+      <p class="small muted">Le correzioni valgono solo per la copia riorganizzata: gli originali non vengono mai toccati.</p>
+    </aside>
+  </div>
+
+  <!-- Correggi luogo / sposta (Galleria) -->
+  <div id="fixModal" class="modal-overlay hidden" role="dialog" aria-label="Correggi luogo o sposta foto">
+    <div class="modal-card">
+      <h3>Correggi luogo / sposta la copia</h3>
+      <p class="muted" id="fixModalFile"></p>
+      <div class="field">
+        <label for="fixFolderSelect">Sposta la copia in questa cartella esistente</label>
+        <select id="fixFolderSelect"><option value="">— scegli una cartella —</option></select>
+      </div>
+      <div class="field">
+        <label for="fixPlaceInput">…oppure crea/sposta nella cartella del nuovo luogo</label>
+        <input id="fixPlaceInput" type="text" placeholder="Es. Boston (nella stessa cartella dell'anno)">
+        <small>Se scegli una cartella qui sopra, questo campo viene ignorato.</small>
+      </div>
+      <p id="fixModalError" class="error-text hidden"></p>
+      <div class="actions between">
+        <button id="fixCancel" class="btn btn-secondary" type="button">Annulla</button>
+        <button id="fixApply" class="btn btn-primary" type="button">Applica alla copia</button>
+      </div>
+    </div>
+  </div>
 
   <footer class="statusbar">
     <span id="statusText">Pronto.</span>

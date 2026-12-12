@@ -31,6 +31,35 @@ troverai l'icona sul desktop e nel menu Start.
    viene verificata** (dimensione + impronta). I duplicati — anche rispetto
    alle foto già organizzate — vengono saltati.
 
+### Riorganizza archivio (scheda 2)
+
+Per un hard disk con molte foto già divise in cartelle (telefono + macchina
+fotografica): scegli la cartella degli originali e quella della copia,
+poi «Analizza l'archivio». Gli originali vengono solo letti, mai modificati.
+Le foto senza GPS vengono collocate confrontandole per data e ora con le
+foto con GPS, col nome della cartella e con un riconoscimento visivo
+locale (nessuna foto viene caricata online). Se l'orologio della macchina
+sembra sbagliato, il programma propone lo scarto trovato e chiede conferma:
+la correzione vale solo per l'ordinamento. Se la confidenza non basta,
+la foto va in «Da controllare» (con motivo e percentuale mostrati).
+
+Struttura risultante: dalla cartella «New York» nascono
+«New York 2026/New York» e «New York 2026/Boston» (l'anno viene dalle foto;
+con un solo luogo non ci sono sottocartelle). In anteprima puoi rinominare
+le cartelle, trascinare foto da una all'altra e assegnare un luogo a più
+foto insieme. La copia controlla prima lo spazio libero, mostra
+l'avanzamento, si può interrompere e **riprendere**, e verifica ogni file.
+
+### Galleria (scheda 3)
+
+Mostra la copia riorganizzata con la stessa struttura del disco,
+miniature in cache (veloce anche con migliaia di foto, RAW e HEIC
+inclusi quando il PC li sa leggere). Clicca una foto per aprirla a schermo
+intero (frecce ←/→), con data, luogo, dispositivo e altri dati.
+Cerca per luogo, anno o nome, apri la cartella in Esplora file e correggi
+luogo/sposta la copia dalla galleria (mai l'originale). L'archivio viene
+ritrovato anche se il disco viene ricollegato con un'altra lettera.
+
 Le cartelle create hanno forma:
 
 ```

@@ -1,13 +1,13 @@
 {
   "name": "organizzafoto",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Organizza le tue foto in cartelle per anno, data e luogo. Copia le foto senza modificarle.",
   "main": "main.js",
   "author": "OrganizzaFoto",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/core.test.js",
+    "test": "node --test test/core.test.js test/archive.test.js",
     "prepare-geonames": "node scripts/prepare-geonames.js",
     "build": "electron-builder --win nsis --publish never",
     "build:win": "electron-builder --win nsis --publish never",

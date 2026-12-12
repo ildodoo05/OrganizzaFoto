@@ -64,6 +64,8 @@ test('GeoNames: caricamento dal file compatto .gz reale', () => {
   assert.equal(db.placeLabel(roma), 'Roma, Italia');
   const venice = db.nearest(45.4408, 12.3155, 100);
   assert.ok(/Venezia|Venice/i.test(db.placeLabel(venice)), db.placeLabel(venice));
+  const nyc = db.mainCity(40.7128, -74.006, 75);
+  assert.equal(db.placeLabel(nyc), 'New York, Stati Uniti');
 });
 
 test('copia verificata: contenuto e date identici, originale intatto', async () => {
