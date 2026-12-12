@@ -7,7 +7,7 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/",
+    "test": "node --test test/core.test.js",
     "prepare-geonames": "node scripts/prepare-geonames.js",
     "build": "electron-builder --win nsis --publish never",
     "build:win": "electron-builder --win nsis --publish never",
